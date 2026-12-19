@@ -535,6 +535,7 @@ function TopClock({ w, ctx }: { w: Workout; ctx: Ctx }) {
   const e = current(w);
   const x = e && ctx.ex(e.exerciseId);
   const warned = useRef(0);
+  const lastSide = useRef('');
   let cls = '';
   let fill = 0;
   let inner = null;
@@ -570,6 +571,12 @@ function TopClock({ w, ctx }: { w: Workout; ctx: Ctx }) {
       const sd = sideAt(x, r.draft, elapsed);
       label = sd.side === 'switch' ? 'Switch sides' : `Side ${sd.side} of 2`;
       shown = clk(sd.left);
+      // A beep when it's time to switch, and when side 2 starts, so the phone can stay on the bench.
+      const key = `${r.since}|${sd.side}`;
+      if (lastSide.current !== key) {
+        if (lastSide.current.startsWith(`${r.since}|`) && soundOn) void beep(sd.side === 'switch' ? 'warn' : 'go');
+        lastSide.current = key;
+      }
     }
     inner = <div class="sc"><small>{label}</small><b role="timer">{shown}</b></div>;
   } else if (r.phase === 'over') {

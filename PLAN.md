@@ -12,11 +12,21 @@ Keep this current so a new session can continue from it. Spec: `WORKOUT_PACER_V2
 6. [x] Storage (IndexedDB), save after every action, resume
 7. [x] Home, finish, templates, rotation, time limit, settings, import, backup, Obsidian
 8. [x] Offline (service worker), install icons, GitHub Pages deploy
-9. [~] End-to-end checks (passing; screenshot rounds next) in WebKit at iPhone size; tap budgets; two screenshot review rounds
-10. [ ] Personal Terminal `note.ts` and tests; vault CLAUDE.md "Workout notes"
-11. [ ] Final review against the spec; hand-over message
+9. [x] End-to-end checks in WebKit at iPhone size; tap budgets; two screenshot review rounds
+10. [x] Personal Terminal `note.ts` and tests; vault CLAUDE.md "Workout notes"
+11. [x] Final review against the spec; hand-over message
 
 ## Notes for the next session
 
 - The real V1 backup is `private/workout-pacer-2026-12-18.json` (git-ignored). `src/core/data.test.ts` imports it when present.
 - GitHub repository `cstaud17/workout-pacer-v2` exists and Pages is set to GitHub Actions.
+
+## Checks
+
+- `npm test`: core tests (the real V1 backup test runs only where `private/` exists).
+- `npm run e2e`: builds, then runs a whole workout in WebKit at iPhone size; screenshots in `e2e/out/`.
+- `node e2e/compare.mjs` after it: reads the exported note with Personal Terminal's parser and compares every value.
+
+## Not verifiable here (needs the iPhone)
+
+Keeping the screen on, the beep over music, the home-screen install, opening Obsidian, the keypad's room, dragging with a thumb.

@@ -19,14 +19,33 @@ self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
   if (req.mode === 'navigate') {
-    // The page itself: the network when there is one (for updates), else the kept copy.
+    // The page itself: the network when it answers within 3 seconds (for updates), else the kept copy,
+    // so weak gym signal never holds the app up.
+    const kept = () => caches.match('./', { ignoreSearch: true });
     e.respondWith(
-      fetch(req)
-        .then((res) => {
-          if (res.ok) caches.open(CACHE).then((c) => c.put('./', res.clone()));
-          return res;
-        })
-        .catch(() => caches.match('./', { ignoreSearch: true }).then((r) => r || Response.error())),
+      new Promise((resolve) => {
+        let done = false;
+        const finish = (res) => {
+          if (!done && res) {
+            done = true;
+            resolve(res);
+          }
+        };
+        const timer = setTimeout(() => kept().then(finish), 3000);
+        fetch(req)
+          .then((res) => {
+            if (res.ok) {
+              const copy = res.clone();
+              caches.open(CACHE).then((c) => c.put('./', copy));
+            }
+            clearTimeout(timer);
+            finish(res);
+          })
+          .catch(() => {
+            clearTimeout(timer);
+            kept().then((r) => finish(r || Response.error()));
+          });
+      }),
     );
     return;
   }

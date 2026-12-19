@@ -268,6 +268,11 @@ const opened = await page.evaluate(() => window.__opened);
 check(opened.length === 1 && opened[0].startsWith('obsidian://new?vault=Main&file=Health%2FFitness%2FWorkout%20Log%2F'), 'Obsidian link');
 const note = decodeURIComponent(new URL(opened[0]).searchParams.get('content') ?? '');
 writeFileSync(`${OUT}/note.md`, note);
+const saved = await page.evaluate(() => new Promise((res) => {
+  const r = indexedDB.open('workout-pacer-v2');
+  r.onsuccess = () => { const q = r.result.transaction('workouts').objectStore('workouts').getAll(); q.onsuccess = () => res(q.result); };
+}));
+writeFileSync(`${OUT}/workouts.json`, JSON.stringify(saved));
 check(/\| Suitcase carry +\| 2 sets per side \| 50 x 40yd +\| 50 x L40yd \/ R30yd \|[ |]*next: up \|/.test(note), 'note has the weighted carry with sides that differed');
 check(note.includes('energy: 4'), 'note has energy');
 await shot(page, '18-saved');
