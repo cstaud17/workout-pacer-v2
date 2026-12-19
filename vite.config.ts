@@ -23,7 +23,7 @@ function offlineList(): Plugin {
       };
       walk(out);
       const version = Date.now().toString(36);
-      const sw = `self.FILES=${JSON.stringify(['./', ...files.filter((f) => f !== 'index.html')])};self.VERSION=${JSON.stringify(version)};\n`;
+      const sw = `self.FILES=${JSON.stringify(['./', ...files.filter((f) => f !== 'index.html' && f !== 'sw-files.js')])};self.VERSION=${JSON.stringify(version)};\n`;
       writeFileSync(join(out, 'sw-files.js'), sw);
     },
   };
@@ -31,6 +31,7 @@ function offlineList(): Plugin {
 
 export default defineConfig({
   base,
+  define: { __VERSION__: JSON.stringify(new Date().toISOString().slice(0, 16).replace("T", " ")) },
   plugins: [preact(), offlineList()],
   build: { target: 'safari16', assetsInlineLimit: 0 },
   test: { environment: 'node', include: ['src/**/*.test.ts'] },

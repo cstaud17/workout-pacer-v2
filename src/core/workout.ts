@@ -2,6 +2,11 @@
 // looks at a clock of its own: `now` is passed in, so a phone that was locked catches up exactly.
 import type { Entry, Exercise, LastTime, Values, Workout } from './types';
 
+/** Going from `e` to `next` stays inside one round of a superset: next comes later in the list than e. */
+export function isMidRound(w: Workout, e: Entry, next: Entry): boolean {
+  return !!next.group && next.group === e.group && w.entries.indexOf(next) > w.entries.indexOf(e);
+}
+
 /** Seconds between the two sides of a timed two-sided set. */
 export const SWITCH_SEC = 5;
 /** Extra seconds that the Still going button gives. */
@@ -57,10 +62,12 @@ export function prefill(w: Workout, ctx: Ctx, e: Entry): Values {
   return out;
 }
 
-/** The next entry to do after `e`: the rest of its superset round first, then the list from where it stands. */
+/** The next entry to do after `e`: in a superset, the next unfinished member in list order (alternating); then the list from where it stands. */
 export function pickNext(w: Workout, e: Entry): Entry | undefined {
-  const round = mates(w, e).filter((x) => !isFull(x));
-  if (round.length) return round.reduce((a, b) => (b.sets.length < a.sets.length ? b : a));
+  const m = mates(w, e);
+  const k = m.indexOf(e);
+  const inGroup = [...m.slice(k + 1), ...m.slice(0, k + 1)].find((x) => !isFull(x));
+  if (inGroup) return inGroup;
   const i = w.entries.indexOf(e);
   return [...w.entries.slice(i + 1), ...w.entries.slice(0, i)].find((x) => !isFull(x));
 }
@@ -121,7 +128,7 @@ function log(w: Workout, ctx: Ctx, at: number, assumed: boolean) {
     delete w.run.cur;
     return settle(w, 'end', at);
   }
-  const midRound = !!next.group && next.group === e.group && next.sets.length < e.sets.length;
+  const midRound = isMidRound(w, e, next);
   focus(w, ctx, next);
   const restSec = midRound ? w.groupRest[e.group!] ?? 0 : ctx.ex(e.exerciseId).restSec;
   if (restSec > 0) return clock(w, 'rest', at, restSec);
@@ -166,11 +173,13 @@ export function start(w: Workout, ctx: Ctx, now: number) {
  * one after another as they happened, so a locked phone comes back in the right state.
  * Returns what happened, for sounds and flashes.
  */
-export function advance(w: Workout, ctx: Ctx, now: number): string[] {
+export function advance(w: Workout, ctx: Ctx, now: number, o: { holdLogs?: boolean } = {}): string[] {
   const events: string[] = [];
   for (let guard = 0; guard < 500; guard++) {
     const r = w.run;
     if (!['rest', 'ready', 'work'].includes(r.phase) || r.endsAt === undefined || r.endsAt > now) break;
+    // While I'm typing a number, a set the clock would log waits, so the keypad isn't pulled away.
+    if (r.phase === 'work' && o.holdLogs) break;
     const at = r.endsAt;
     if (r.phase === 'rest') {
       begin(w, ctx, at, true);
@@ -362,12 +371,15 @@ export function move(w: Workout, ids: string[], target: string, after: boolean) 
   dissolveLoneGroups(w);
 }
 
-/** Moves one block up or down past its neighbouring block. */
+/** Moves one block up or down past the next block that still has sets to do (finished blocks are only a checkmark). */
 export function nudge(w: Workout, id: string, dir: -1 | 1) {
   const blocks = blocksOf(w);
   const i = blocks.findIndex((b) => b.some((x) => x.id === id));
-  const j = i + dir;
-  if (i < 0 || j < 0 || j >= blocks.length) return;
+  if (i < 0) return;
+  let j = i + dir;
+  while (j >= 0 && j < blocks.length && blocks[j]!.every(isFull)) j += dir;
+  if (j < 0 || j >= blocks.length) j = i + dir;
+  if (j < 0 || j >= blocks.length) return;
   move(w, blocks[i]!.map((x) => x.id), blocks[j]![0]!.id, dir > 0);
 }
 

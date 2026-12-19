@@ -52,7 +52,7 @@ export function fromV1(b: V1Backup, current: Data): { data: Data; report: V1Repo
     const its = items.filter((i) => i.exerciseId === x.id);
     const fields = fieldsFor(x, logsOf.get(x.id) ?? []);
     const timed = fields.includes('t');
-    const work = most(its.map((i) => i.workSec).filter((v): v is number => v !== undefined)) ?? x.defaultWorkSec ?? v1s?.defaultWorkSec ?? 0;
+    const work = most(its.map((i) => i.workSec).filter((v): v is number => v !== undefined)) ?? x.defaultWorkSec ?? 0;
     return {
       id: x.id, name: x.name, fields,
       sides: its.some((i) => i.perSide),

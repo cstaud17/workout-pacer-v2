@@ -33,3 +33,4 @@ Choices made where the spec, the blocks mockup and the 2026-12-18 message left r
 - **Saving changes to the template** covers order, sets, supersets, rest within supersets, and exercises added, removed or swapped. Exercises skipped today, or cut for time, stay in the template.
 - **Exercise settings (sides, rest, set time, cues, what it tracks) are saved on the exercise at once**, since they live on the exercise. Only template structure waits for the question at the end.
 - **The backup reminder** shows on the finish screen after every third finished workout since the last backup.
+- **Set times from V1** come from that exercise's template items or the exercise's own default. V1's app-wide default work time is not given to every exercise, so untimed exercises stay a single Done tap.

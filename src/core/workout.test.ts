@@ -166,6 +166,25 @@ test('a superset alternates, rests after each round, and can rest between when a
   expect([current(w)!.id, w.run.phase, w.run.len]).toEqual([fp.id, 'rest', 30]);
 });
 
+test('a superset made halfway alternates in list order rather than catching up', () => {
+  const { w, ctx } = begin();
+  const ip = byEx(w, 'ip'), fp = byEx(w, 'fp');
+  split(w, ip.group!);
+  go(w, ctx, ip.id, T0);
+  done(w, ctx, T0 + sec(1));
+  skip(w, ctx, T0 + sec(2));
+  pair(w, fp.id, ip.id);
+  done(w, ctx, T0 + sec(3)); // incline 2
+  expect([current(w)!.id, w.run.phase]).toEqual([fp.id, 'set']);
+  done(w, ctx, T0 + sec(4)); // face pull 1
+  expect([current(w)!.id, w.run.phase]).toEqual([ip.id, 'rest']);
+  skip(w, ctx, T0 + sec(5));
+  done(w, ctx, T0 + sec(6)); // incline 3, its last
+  expect([current(w)!.id, w.run.phase]).toEqual([fp.id, 'set']);
+  done(w, ctx, T0 + sec(7)); // face pull 2: only face pull is left, so rest
+  expect([current(w)!.id, w.run.phase]).toEqual([fp.id, 'rest']);
+});
+
 test('a rest can start on the spot mid-superset', () => {
   const { w, ctx } = begin();
   go(w, ctx, byEx(w, 'ip').id, T0);
@@ -215,6 +234,11 @@ test('a superset can be made and split even with sets done, and blocks move', ()
   expect(w.entries[1]).toBe(hc);
   nudge(w, hc.id, 1);
   expect(w.entries[2]).toBe(hc);
+  // Moving past a finished exercise skips over it.
+  const bk = w.entries[0]!;
+  bk.sets = [{ t: 300, at: T0 }];
+  nudge(w, byEx(w, 'sq').id, -1);
+  expect(w.entries[0]!.exerciseId).toBe('sq');
   // Dragging one exercise out of a superset takes it out of the superset.
   const ip = byEx(w, 'ip');
   move(w, [ip.id], sq.id, false);
