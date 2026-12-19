@@ -41,10 +41,10 @@ function Before({ w }: { w: Workout }) {
   return (
     <Page
       title={allDone(w) ? 'Finished' : 'Finish early'}
-      right={<span>{mins} min · {plural(sets, 'set')}</span>}
+      right={<span>{mins} min, {plural(sets, 'set')}</span>}
       dock={
         <div class="dock2">
-          <button type="button" class="done" onClick={() => end(true)}>Save to Obsidian<span>Finish</span></button>
+          <button type="button" class="done" onClick={() => end(true)}>Finish<span>Save to Obsidian</span></button>
           <button type="button" class="alt" onClick={() => go({ name: 'workout' })}>Back</button>
         </div>
       }
@@ -61,7 +61,7 @@ function Before({ w }: { w: Workout }) {
           };
           return (
             <div key={e.id} class="li">
-              <span>{e.name}<small>{x ? summary(x, e.sets) : `${e.sets.length} sets`}{e.next?.note ? ` · ${e.next.note}` : ''}</small></span>
+              <span>{e.name}<small>{x ? summary(x, e.sets) : `${e.sets.length} sets`}{e.next?.note ? `, ${e.next.note}` : ''}</small></span>
               <span class="dots" role="group" aria-label={`${e.name} next time`}>
                 <button type="button" aria-label="Go down next time" aria-pressed={dir === 'down'} onClick={() => set('down')}>↓</button>
                 <button type="button" aria-label="Go up next time" aria-pressed={dir === 'up'} onClick={() => set('up')}>↑</button>

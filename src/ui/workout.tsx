@@ -604,12 +604,6 @@ function EditPanel({ w, en, x, ctx, after }: { w: Workout; en: Entry; x: Exercis
   };
   return (
     <div class="ed">
-      <span>Tracks</span>
-      <div class="tg">
-        {(['w', 'r', 't', 'd'] as Field[]).map((f) => (
-          <button type="button" key={f} aria-pressed={x.fields.includes(f)} onClick={() => toggleField(f)}>{LABEL[f] === 'Seconds' ? 'Time' : LABEL[f] === 'Yards' ? 'Distance' : LABEL[f]}</button>
-        ))}
-      </div>
       <span>Sides</span>
       <button type="button" aria-pressed={x.sides} onClick={() => set({ sides: !x.sides })}>{x.sides ? 'Each side' : 'Together'}</button>
       <span>Sets</span>
@@ -676,6 +670,12 @@ function EditPanel({ w, en, x, ctx, after }: { w: Workout; en: Entry; x: Exercis
       <div class="tg">
         <button type="button" onClick={() => act((w, c, t) => setSkipped(w, c, en.id, true, t))}>Skip</button>
         <button type="button" class="dg" onClick={() => act((w, c, t) => removeEntry(w, c, en.id, t))}>Remove</button>
+      </div>
+      <span class="full" style="margin-top:6px">Tracks</span>
+      <div class="tg full" style="justify-content:flex-start">
+        {(['w', 'r', 't', 'd'] as Field[]).map((f) => (
+          <button type="button" key={f} aria-pressed={x.fields.includes(f)} onClick={() => toggleField(f)}>{{ w: 'Weight', r: 'Reps', t: 'Time', d: 'Distance' }[f]}</button>
+        ))}
       </div>
       <span class="full" style="margin-top:6px">Cues</span>
       <textarea class="full" value={x.cues} placeholder="What to remember" onChange={(ev) => set({ cues: ev.currentTarget.value.trim() })} />

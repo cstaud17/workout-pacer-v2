@@ -297,6 +297,15 @@ test('the last set of an exercise asks for next time', () => {
   expect(w.run.nextFor).toBe(w.entries[0]!.id);
   done(w, ctx, T0 + sec(9));
   expect(w.run.nextFor).toBeUndefined();
+  // It lasts through the rest after the last set, and no longer.
+  const sq = current(w)!;
+  skip(w, ctx, T0 + sec(19));
+  done(w, ctx, T0 + sec(20)); // squat 2
+  skip(w, ctx, T0 + sec(21));
+  done(w, ctx, T0 + sec(22)); // squat 3, its last
+  expect([w.run.nextFor, w.run.phase]).toEqual([sq.id, 'rest']);
+  skip(w, ctx, T0 + sec(30));
+  expect(w.run.nextFor).toBeUndefined();
 });
 
 test('time left counts sets and rests, half a rest for supersets', () => {

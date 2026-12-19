@@ -114,6 +114,7 @@ await shot(page, '07-over-or-set');
 // ---------- minimize ----------
 await nameBtn('Back squat').tap();
 check((await list.locator('.now .nm small').innerText()).startsWith('Set 3 of 3'), 'minimized shows the next set');
+await shot(page, '07b-minimized');
 await settle();
 await dockTap(doneBtn());
 await btn('Skip', dock).tap();
@@ -261,7 +262,7 @@ await btn('Finish early').tap();
 await shot(page, '17-finish');
 await page.getByRole('button', { name: '4', exact: true }).tap();
 t.reset();
-await t.tap(dock.getByRole('button', { name: /^Save to Obsidian/ }));
+await t.tap(dock.getByRole('button', { name: /^Finish/ }));
 budget('save to Obsidian from the finish screen', t.reset(), 1);
 const opened = await page.evaluate(() => window.__opened);
 check(opened.length === 1 && opened[0].startsWith('obsidian://new?vault=Main&file=Health%2FFitness%2FWorkout%20Log%2F'), 'Obsidian link');

@@ -113,7 +113,7 @@ export function Settings() {
           </div></div>
         </>
       )}
-      <p class="sm" style="margin:10px 8px">Workout Pacer V2 · {__VERSION__}</p>
+      <p class="sm" style="margin:10px 8px">Workout Pacer V2, {__VERSION__}</p>
     </Page>
   );
 }

@@ -50,7 +50,7 @@ export function Home() {
           <div class="pad">
             <span>{pick && pick !== today?.id ? 'Picked' : d.settings.rotation.length ? 'Today, from your rotation' : 'Today'}</span>
             <b>{t.name}</b>
-            <span>{plural(t.items.length - cut.length, 'exercise')} · about {minutes(total)} min</span>
+            <span>{plural(t.items.length - cut.length, 'exercise')}, about {minutes(total)} min</span>
           </div>
         </div>
       )}
@@ -66,7 +66,7 @@ export function Home() {
             return (
               <button type="button" key={i.id} class="cutrow" disabled={!wasCut} onClick={() => setKept(isCut ? [...kept, i.id] : kept.filter((k) => k !== i.id))}>
                 {isCut ? <s>{name(i.exerciseId)}</s> : <span>{name(i.exerciseId)}</span>}
-                <span class="r">{isCut ? 'Cut · tap to keep' : wasCut ? 'Kept' : ''}</span>
+                <span class="r">{isCut ? 'Cut, tap to keep' : wasCut ? 'Kept' : ''}</span>
               </button>
             );
           })}
@@ -91,7 +91,7 @@ export function Home() {
           <div class="unit">
             {recent.map((r) => (
               <div key={r.id} class="li">
-                <span>{r.title}<small>{day(r.startedAt)}{r.fromV1 ? ' · from V1' : ''}</small></span>
+                <span>{r.title}<small>{day(r.startedAt)}{r.fromV1 ? ', from V1' : ''}</small></span>
                 <button type="button" class={`r${r.exportedAt ? '' : ' go'}`} onClick={() => sendToObsidian(r)}>{r.exportedAt ? 'Send again' : 'Send to Obsidian'}</button>
               </div>
             ))}

@@ -101,6 +101,7 @@ function begin(w: Workout, ctx: Ctx, at: number, fromRest: boolean) {
   w.run.setStart = at;
   const len = workLen(x, w.run.draft);
   if (len && e.sets.length > 0) return clock(w, 'work', at, len);
+  if (fromRest) delete w.run.nextFor;
   if (fromRest) {
     const ended = w.run.endsAt;
     settle(w, 'over', at);
@@ -230,6 +231,7 @@ export function go(w: Workout, ctx: Ctx, id: string, now: number) {
   w.run.small = false;
   focus(w, ctx, e);
   if (w.run.phase === 'rest') return;
+  delete w.run.nextFor;
   w.run.setStart = now;
   settle(w, 'set', now);
 }

@@ -36,7 +36,7 @@ export function Templates() {
       <div class="unit">
         {live.sort(byName).map((t) => (
           <button type="button" key={t.id} class="li" onClick={() => go({ name: 'template', id: t.id })}>
-            <span>{t.name}<small>{plural(t.items.length, 'exercise')} · about {minutes(t.items.reduce((a, i) => a + itemSeconds(d, i), 0))} min</small></span>
+            <span>{t.name}<small>{plural(t.items.length, 'exercise')}, about {minutes(t.items.reduce((a, i) => a + itemSeconds(d, i), 0))} min</small></span>
             <span class="r">Edit</span>
           </button>
         ))}
@@ -135,7 +135,7 @@ export function TemplateEditor({ tid }: { tid: string }) {
             <div class="row" style="grid-template-columns:minmax(0,1fr) auto">
               <button type="button" class="nm" onClick={() => setOpen(open === i.id ? '' : i.id)}>
                 {x?.name ?? 'Missing exercise'}
-                <small>{plural(i.sets, 'set')}{x?.sides ? ' · each side' : ''}{i.warmup ? ' · warm-up' : ''}</small>
+                <small>{plural(i.sets, 'set')}{x?.sides ? ', each side' : ''}{i.warmup ? ', warm-up' : ''}</small>
               </button>
               <span class="tg" style="padding-right:10px">
                 <button type="button" aria-label={`Move ${x?.name} up`} onClick={() => moveItem(k, -1)}>↑</button>
@@ -203,7 +203,7 @@ export function Exercises() {
         <button type="button" class="li" onClick={create}><span style="color:var(--sign)">+ New exercise</span></button>
         {list.map((x) => (
           <button type="button" key={x.id} class="li" onClick={() => go({ name: 'exercise', id: x.id })}>
-            <span>{x.name}<small>{x.fields.map((f) => LABEL[f]).join(', ')}{x.sides ? ' · each side' : ''}{x.archived ? ' · archived' : ''}</small></span>
+            <span>{x.name}<small>{x.fields.map((f) => LABEL[f]).join(', ')}{x.sides ? ', each side' : ''}{x.archived ? ', archived' : ''}</small></span>
             <span class="r">Rest {clk(x.restSec)}</span>
           </button>
         ))}
@@ -233,8 +233,8 @@ export function ExerciseEditor({ xid }: { xid: string }) {
       <div class="unit">
         <div class="field"><span class="full">Name</span><input class="full" type="text" value={x.name} onChange={(e) => e.currentTarget.value.trim() && set({ name: e.currentTarget.value.trim() })} /></div>
         <div class="field">
-          <span>Tracks</span>
-          <span class="tg">{(['w', 'r', 't', 'd'] as Field[]).map((f) => <button type="button" key={f} aria-pressed={x.fields.includes(f)} onClick={() => toggleField(f)}>{{ w: 'Weight', r: 'Reps', t: 'Time', d: 'Distance' }[f]}</button>)}</span>
+          <span class="full">Tracks</span>
+          <span class="tg full" style="justify-content:flex-start">{(['w', 'r', 't', 'd'] as Field[]).map((f) => <button type="button" key={f} aria-pressed={x.fields.includes(f)} onClick={() => toggleField(f)}>{{ w: 'Weight', r: 'Reps', t: 'Time', d: 'Distance' }[f]}</button>)}</span>
         </div>
         <div class="field"><span>Sides</span><span class="tg"><button type="button" aria-pressed={x.sides} onClick={() => set({ sides: !x.sides })}>{x.sides ? 'Each side' : 'Together'}</button></span></div>
         <div class="field"><span>Rest</span><Stepper value={x.restSec} step={15} max={900} label="rest" show={(n) => (n ? clk(n) : 'None')} onChange={(n) => set({ restSec: n })} /></div>
