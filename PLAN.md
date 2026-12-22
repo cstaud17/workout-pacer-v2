@@ -1,6 +1,6 @@
 # Plan
 
-Keep this current so a new session can continue from it. Spec: `WORKOUT_PACER_V2.md`. Design: `workout-list-mockup.html`.
+Keep this current so a new session can continue from it. Spec: `WORKOUT_PACER_V2.md`. Design: `workout-sheet-mockup.html`.
 
 ## Steps
 
@@ -16,6 +16,7 @@ Keep this current so a new session can continue from it. Spec: `WORKOUT_PACER_V2
 10. [x] Personal Terminal `note.ts` and tests; vault CLAUDE.md "Workout notes"
 11. [x] Final review against the spec; hand-over message
 12. [x] Gym fixes of 2026-12-22: checklist redesign, timer bar, press and hold, undo, hold to drag, discard, delete, warm-up setting, units, safe areas
+13. [x] The sheet design of 2026-12-22: the current exercise as a sheet, last time beside today, folding the exercise and the set, the timer band, home and finish, Sofia Sans
 
 ## Notes for the next session
 
@@ -25,7 +26,11 @@ Keep this current so a new session can continue from it. Spec: `WORKOUT_PACER_V2
 ## Checks
 
 - `npm test`: core tests (the real V1 backup test runs only where `private/` exists).
-- `npm run e2e`: builds, then runs three suites side by side; screenshots in `e2e/out/`. `run.mjs`: a whole workout in WebKit. `gym.mjs`: the gym fixes, with home-bar insets (`node e2e/gym.mjs buttons` runs one part). `touch.mjs`: real swipes and holds, in Edge (skipped where it isn't installed).
+- `npm run e2e`: builds, then runs independent parts side by side, then times the bar's smoothness alone; screenshots in `e2e/out/`.
+  - `run.mjs log` and `run.mjs change`: two whole workouts in WebKit.
+  - `gym.mjs`: the gym fixes and the sheet, with home-bar insets (`node e2e/gym.mjs buttons sheet` runs only those parts).
+  - `touch.mjs`: real swipes and holds, in Edge (skipped where it isn't installed).
+  - `review.mjs sheet` and `review.mjs after`: pictures of the awkward cases (long names, 167.5, 14 exercises, a superset, the keypad), and a check that nothing is cut off. Contact sheets: `review-all-*.png`.
 - `node e2e/compare.mjs` after it: reads the exported note with Personal Terminal's parser and compares every value.
 
 ## Not verifiable here (needs the iPhone)

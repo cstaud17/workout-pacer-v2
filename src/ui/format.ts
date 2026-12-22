@@ -34,6 +34,9 @@ export function valueText(x: Pick<Exercise, 'fields'>, v: Values): string {
   return weight ? `${num(weight)} × ${rest}` : rest;
 }
 
+/** One set from last time, with its unit, by what it held: 185 × 5 reps, 50 × 40 yd, 45 sec. The side is said elsewhere. */
+export const lastText = (x: Pick<Exercise, 'fields'>, s: Values) => summary({ fields: x.fields, sides: false }, [s]);
+
 /**
  * Several sets, always saying what was tracked: 185 × 5, 5, 4 reps; 6 reps; 1:00 each side; 50 × 40, 40 yd.
  * It goes by what the sets hold, not by what the exercise tracks today, so changing that never garbles old sets.
@@ -57,4 +60,12 @@ export function summary(x: Pick<Exercise, 'fields' | 'sides'>, sets: Values[]): 
 
 export const time = (ms: number) => new Date(ms).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
 export const day = (ms: number) => new Date(ms).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+/** When a template was last done: today, yesterday, Thursday within the week, else Dec 3. */
+export function lastDone(ms: number, now: number): string {
+  const midnight = (t: number) => new Date(t).setHours(0, 0, 0, 0);
+  const days = Math.round((midnight(now) - midnight(ms)) / 864e5);
+  if (days <= 0) return 'Last done today';
+  if (days === 1) return 'Last done yesterday';
+  return `Last done ${new Date(ms).toLocaleDateString('en-US', days < 7 ? { weekday: 'long' } : { month: 'short', day: 'numeric' })}`;
+}
 export const plural = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? one : many}`;

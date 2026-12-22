@@ -1,4 +1,4 @@
-import '@fontsource-variable/overpass/wght.css';
+import './ui/fonts.css';
 import './ui/style.css';
 import { render } from 'preact';
 import { App } from './ui/app';

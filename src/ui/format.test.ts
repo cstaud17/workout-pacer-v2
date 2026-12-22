@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import type { Field, Values } from '../core/types';
-import { clkOr, summary, valueText } from './format';
+import { clkOr, lastDone, lastText, summary, valueText } from './format';
 
 const x = (fields: string, sides = false) => ({ fields: [...fields] as Field[], sides });
 
@@ -23,6 +23,20 @@ test('last time always says what was tracked', () => {
     ['t', false, [{ r: 6 }], '6 reps'], // it tracked reps then, and tracks time now
   ];
   for (const [f, sides, sets, want] of rows) expect(summary(x(f, sides), sets)).toBe(want);
+});
+
+test('last time beside a set has its unit, by what it held', () => {
+  expect(lastText(x('wr', true), { w: 167.5, r: 10 })).toBe('167.5 × 10 reps');
+  expect(lastText(x('wd', true), { w: 50, d: 40, right: { d: 30 } })).toBe('50 × L40 / R30 yd');
+  expect(lastText(x('t'), { r: 6 })).toBe('6 reps');
+});
+
+test('when a template was last done', () => {
+  const at = (d: number, h = 9) => new Date(2026, 11, d, h).getTime();
+  const now = at(22, 7); // a Tuesday
+  expect([at(22, 6), at(21, 23), at(17), at(16), at(15), at(3)].map((t) => lastDone(t, now))).toEqual([
+    'Last done today', 'Last done yesterday', 'Last done Thursday', 'Last done Wednesday', 'Last done Dec 15', 'Last done Dec 3',
+  ]);
 });
 
 test('one set, short', () => {

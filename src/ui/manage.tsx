@@ -10,6 +10,7 @@ import { Page } from './common';
 import { dragList } from './drag';
 import { clk, clkOr, LABEL, plural } from './format';
 import { Stepper } from './num';
+import { Chev } from './workout';
 
 const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name);
 
@@ -40,14 +41,14 @@ export function Templates() {
         {live.sort(byName).map((t) => (
           <button type="button" key={t.id} class="li" onClick={() => go({ name: 'template', id: t.id })}>
             <span>{t.name}<small>{plural(t.items.length, 'exercise')}, about {minutes(t.items.reduce((a, i) => a + itemSeconds(d, i), 0))} min</small></span>
-            <span class="r">Edit</span>
+            <span class="side">Edit</span>
           </button>
         ))}
-        <button type="button" class="li" onClick={create}><span style="color:var(--sign)">+ New template</span></button>
+        <button type="button" class="li" onClick={create}><span class="new">+ New template</span></button>
       </div>
       <h2>Rotation</h2>
       <div class="unit">
-        {rot.length === 0 && <div class="pad"><p class="note">Add templates in the order you do them. Home offers the next one each time.</p></div>}
+        {rot.length === 0 && <div class="pad"><p class="sm">Add templates in the order you do them. Home offers the next one each time.</p></div>}
         {rot.map((tid, i) => (
           <div key={`${tid}${i}`} class="li">
             <span>{name(tid)}<small>{d.settings.rotationNext === i ? 'Next' : <button type="button" class="lk" onClick={() => setRot(rot, i)}>Make next</button>}</small></span>
@@ -129,21 +130,22 @@ export function TemplateEditor({ tid }: { tid: string }) {
     const nextI = items[items.indexOf(i) + 1];
     return (
       <div key={i.id} class={`ex${on ? ' now' : ''}`}>
-        <div class="row" data-grip={i.id}>
-          <button type="button" class="nm" aria-expanded={on} onClick={() => setOpen(on ? '' : i.id)}>
-            {on && <svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9l7 7 7-7" /></svg>}
-            {nameOf(i)}
-            <small>{plural(i.sets, 'set')}{x?.sides ? ' each side' : ''}</small>
+        <div class={`row${on ? ' hd' : ''}`} data-grip={i.id}>
+          <button type="button" class={`nm${on && nameOf(i).length > 24 ? ' long' : ''}`} aria-expanded={on} onClick={() => setOpen(on ? '' : i.id)}>
+            {on ? <><Chev /><span>{nameOf(i)}{x?.sides && <> <small>each side</small></>}</span></> : (
+              <>
+                <span class="n">{nameOf(i)}<small>{plural(i.sets, 'set')}{x?.sides ? ' each side' : ''}</small></span>
+                <span class="t">{minutes(itemSeconds(d, i))} min</span>
+              </>
+            )}
           </button>
-          <span class="t">{minutes(itemSeconds(d, i))} min</span>
         </div>
         {on && (
-          <div class="last">
             <div class="ed">
               <span>Sets</span>
               <Stepper value={i.sets} step={1} min={1} max={20} label="sets" onChange={(n) => upd(i.id, { sets: n })} />
               <span>Part of warm-up</span>
-              <button type="button" aria-pressed={!!i.warmup} onClick={() => change((l) => setWarm(l, i.id, !i.warmup))}>{i.warmup ? 'Yes' : 'No'}</button>
+              <button type="button" aria-label="Part of warm-up" aria-pressed={!!i.warmup} onClick={() => change((l) => setWarm(l, i.id, !i.warmup))}>{i.warmup ? 'On' : 'Off'}</button>
               <span>Move</span>
               <div class="tg">
                 <button type="button" onClick={() => change((l) => nudgeItems(l, i.id, -1))}>Up</button>
@@ -171,7 +173,6 @@ export function TemplateEditor({ tid }: { tid: string }) {
               <span>From this template</span>
               <button type="button" class="dg" onClick={() => change((l) => l.filter((m) => m.id !== i.id))}>Remove</button>
             </div>
-          </div>
         )}
       </div>
     );
@@ -181,7 +182,7 @@ export function TemplateEditor({ tid }: { tid: string }) {
   const anyWarm = items.some((i) => i.warmup);
   let label = '';
   for (const b of blocks(items)) {
-    const l = b[0]!.warmup ? 'Warm-up' : 'Exercises';
+    const l = b[0]!.warmup ? 'Warm-Up' : 'Exercises';
     if (anyWarm && l !== label) list.push(<h2 key={l}>{l}</h2>);
     label = l;
     const key = b.map((i) => i.id).join(',');
@@ -192,8 +193,8 @@ export function TemplateEditor({ tid }: { tid: string }) {
       <div key={key} class={`unit sup${has}`} data-unit={key}>
         <div class="bar" data-grip={key}>
           <span>Superset</span>
-          <button type="button" onClick={() => void putTemplate({ ...t, groupRest: { ...t.groupRest, [g]: ({ 0: 30, 30: 60, 60: 90 } as Record<number, number>)[gr] ?? 0 } })}>{gr ? `Rest between: ${clk(gr)}` : 'No rest between'}</button>
-          <button type="button" onClick={() => split(g)}>Split</button>
+          <button type="button" class="lk" onClick={() => void putTemplate({ ...t, groupRest: { ...t.groupRest, [g]: ({ 0: 30, 30: 60, 60: 90 } as Record<number, number>)[gr] ?? 0 } })}>{gr ? `Rest between: ${clk(gr)}` : 'No rest between'}</button>
+          <button type="button" class="lk" onClick={() => split(g)}>Split</button>
         </div>
         {b.map(one)}
       </div>
@@ -240,11 +241,11 @@ export function Exercises() {
   return (
     <Page title="Exercises" back={{ name: 'home' }} right={<span>{list.length}</span>}>
       <div class="unit">
-        <button type="button" class="li" onClick={create}><span style="color:var(--sign)">+ New exercise</span></button>
+        <button type="button" class="li" onClick={create}><span class="new">+ New exercise</span></button>
         {list.map((x) => (
           <button type="button" key={x.id} class="li" onClick={() => go({ name: 'exercise', id: x.id })}>
             <span>{x.name}<small>{x.fields.map((f) => LABEL[f]).join(', ')}{x.sides ? ', each side' : ''}{x.archived ? ', archived' : ''}</small></span>
-            <span class="r">Rest {clk(x.restSec)}</span>
+            <span class="side">Rest {clk(x.restSec)}</span>
           </button>
         ))}
       </div>
@@ -274,18 +275,18 @@ export function ExerciseEditor({ xid }: { xid: string }) {
         <div class="field"><span class="full">Name</span><input class="full" type="text" value={x.name} onChange={(e) => e.currentTarget.value.trim() && set({ name: e.currentTarget.value.trim() })} /></div>
         <div class="field">
           <span class="full">Tracks</span>
-          <span class="tg full" style="justify-content:flex-start">{(['w', 'r', 't', 'd'] as Field[]).map((f) => <button type="button" key={f} aria-pressed={x.fields.includes(f)} onClick={() => toggleField(f)}>{{ w: 'Weight', r: 'Reps', t: 'Time', d: 'Distance' }[f]}</button>)}</span>
+          <span class="tg full">{(['w', 'r', 't', 'd'] as Field[]).map((f) => <button type="button" key={f} aria-pressed={x.fields.includes(f)} onClick={() => toggleField(f)}>{{ w: 'Weight', r: 'Reps', t: 'Time', d: 'Distance' }[f]}</button>)}</span>
         </div>
-        <div class="field"><span>Sides</span><span class="tg"><button type="button" aria-pressed={x.sides} onClick={() => set({ sides: !x.sides })}>{x.sides ? 'Each side' : 'Together'}</button></span></div>
+        <div class="field"><span>Each side separately</span><span class="tg"><button type="button" aria-label="Each side separately" aria-pressed={x.sides} onClick={() => set({ sides: !x.sides })}>{x.sides ? 'On' : 'Off'}</button></span></div>
         <div class="field"><span>Rest</span><Stepper value={x.restSec} step={15} max={900} label="rest" show={(n) => clkOr(n)} onChange={(n) => set({ restSec: n })} /></div>
-        {!x.fields.includes('t') && <div class="field"><span>Time per {x.sides ? 'side' : 'set'}</span><Stepper value={x.setSec} step={5} max={900} label="set time" show={(n) => clkOr(n, 'Off')} onChange={(n) => set({ setSec: n })} /></div>}
+        {!x.fields.includes('t') && <div class="field"><span>Set time{x.sides && ', each side'}</span><Stepper value={x.setSec} step={5} max={900} label="set time" show={(n) => clkOr(n, 'Off')} onChange={(n) => set({ setSec: n })} /></div>}
         {timed && (
           <>
             <div class="field"><span>When time runs out</span><span class="tg"><button type="button" onClick={() => set({ autoRest: !x.autoRest })}>{x.autoRest ? 'Start rest' : 'Wait for me'}</button></span></div>
             <div class="field"><span>Get ready</span><Stepper value={x.readySec} step={5} max={60} label="get-ready time" show={(n) => clkOr(n)} onChange={(n) => set({ readySec: n })} /></div>
           </>
         )}
-        <div class="field"><span>Warm-up when added</span><span class="tg"><button type="button" aria-pressed={!!x.warmup} onClick={() => set({ warmup: !x.warmup || undefined })}>{x.warmup ? 'Yes' : 'No'}</button></span></div>
+        <div class="field"><span>Warm-up when added</span><span class="tg"><button type="button" aria-label="Warm-up when added" aria-pressed={!!x.warmup} onClick={() => set({ warmup: !x.warmup || undefined })}>{x.warmup ? 'On' : 'Off'}</button></span></div>
         <div class="field"><span class="full">Cues</span><textarea class="full" rows={3} value={x.cues} placeholder="What to remember" onChange={(e) => set({ cues: e.currentTarget.value.trim() })} /></div>
       </div>
       <h2>Alternatives, when the machine is taken</h2>
@@ -295,7 +296,7 @@ export function ExerciseEditor({ xid }: { xid: string }) {
           return (
             <div key={a} class="li">
               <span>{q?.name ?? 'Missing exercise'}</span>
-              <button type="button" class="r go" onClick={() => set({ alternatives: x.alternatives.filter((z) => z !== a) })}>Remove</button>
+              <button type="button" class="lk" onClick={() => set({ alternatives: x.alternatives.filter((z) => z !== a) })}>Remove</button>
             </div>
           );
         })}

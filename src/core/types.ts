@@ -126,6 +126,8 @@ export interface Run {
   setStart?: number;
   /** The current exercise is folded to one line. */
   small?: boolean;
+  /** The current set is shrunk to a row of the table; kept as the workout moves on. */
+  smallSet?: boolean;
   /** The set the clock logged by itself, while "Still going" can take it back. */
   assumed?: { entry: string; index: number };
   /** After "Still going" on a set that tracks time: seconds already held (per side) before this clock started. */

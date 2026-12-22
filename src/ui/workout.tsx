@@ -1,20 +1,24 @@
-// The workout screen: the quiet line, the timer bar, the checklist of exercises, the dock.
+// The workout screen: the quiet line, the timer band, the list of exercises with the current one as a sheet, the dock.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { minutes, newExercise, paceSuggestion } from '../core/plan';
 import type { Entry, Exercise, Field, Values, Workout } from '../core/types';
 import {
-  addEntry, adjust, blocksOf, current, done, entrySecondsLeft, exerciseSeconds, fixSet, go as goTo, isFull, lastKey, mates, move, nudge,
-  pair, prefill, removeEntry, restNow, secondsLeft, setGroupRest, setNext, setPlanned, setSkipped, setWarmup, sideAt, skip, split, start, stillGoing, swap,
+  addEntry, adjust, blocksOf, current, done, entrySecondsLeft, exerciseSeconds, fixSet, foldSet, go as goTo, isFull, lastKey, mates, move, nudge,
+  pair, removeEntry, restNow, secondsLeft, setGroupRest, setNext, setPlanned, setSkipped, setWarmup, sideAt, skip, split, start, stillGoing, swap,
   SWITCH_SEC, undoLog, workLen, type Ctx, type Undo,
 } from '../core/workout';
 import { act, active, ctx as getCtx, discardActive, go, id, lastFor, onEvents, putExercise, tick, useStore } from '../store';
 import { ask } from './ask';
 import { beep, unlockSound, useWakeLock, type WakeStatus } from './device';
 import { dragList } from './drag';
-import { clk, clkOr, LABEL, plural, STEP, summary, time, UNIT, valueText } from './format';
+import { clk, clkOr, lastText, plural, STEP, summary, time, UNIT, valueText } from './format';
 import { HoldButton } from './hold';
 import { Stepper } from './num';
 
+/** Open (pointing down) or folded (pointing right). */
+export const Chev = ({ folded }: { folded?: boolean }) => (
+  <svg class={`cv${folded ? ' up' : ''}`} viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8l8 8 8-8" /></svg>
+);
 const CK = (
   <svg class="ck" viewBox="0 0 24 24" role="img" aria-label="Done">
     <path d="M5 12.5l4.6 4.6L19 7.4" />
@@ -121,13 +125,6 @@ function Running({ w, ctx, wake }: { w: Workout; ctx: Ctx; wake: WakeStatus }) {
   const v = logged?.w ?? w;
   const vr = v.run;
 
-  // While resting, the open card shrinks so the rest of the workout stays in view.
-  const resting = r.phase === 'rest' && !logged;
-  useLayoutEffect(() => {
-    document.body.classList.toggle('resting', resting);
-    return () => document.body.classList.remove('resting');
-  }, [resting]);
-
   // A new current exercise closes the Cues and Edit of the last one.
   const prevCur = useRef(r.cur);
   if (prevCur.current !== r.cur) {
@@ -148,15 +145,17 @@ function Running({ w, ctx, wake }: { w: Workout; ctx: Ctx; wake: WakeStatus }) {
     });
   }, []);
 
-  // Keep the current block in view when it changes; during rest, bring it near the top.
-  const showKey = `${vr.cur}|${resting}|${vr.small}|${open}`;
+  // Keep the current exercise in view when it changes.
+  const showKey = `${vr.cur}|${vr.phase}|${vr.small}|${vr.smallSet}|${open}|${!!logged}`;
   useLayoutEffect(() => {
     const l = list.current;
-    const n = l?.querySelector<HTMLElement>('.has');
+    const n = l?.querySelector<HTMLElement>('.now');
     if (!l || !n || document.body.classList.contains('typing')) return;
     const a = n.getBoundingClientRect(), b = l.getBoundingClientRect();
-    if (resting) l.scrollTop += a.top - b.top - 48;
-    else if (a.bottom > b.bottom - 12 || a.top < b.top) l.scrollTop += Math.min(a.top - b.top - 8, a.bottom - b.bottom + 20);
+    if (a.top >= b.top && a.bottom <= b.bottom) return;
+    // The bracket's own line stays in view above the first exercise of a superset.
+    const bar = n.closest('.sup') ? 52 : 0;
+    l.scrollTop += Math.min(a.top - b.top - bar, Math.max(a.bottom - b.bottom + 8, a.top - b.top - 60));
   }, [showKey]);
 
   const tap = (fn: () => void) => () => {
@@ -181,7 +180,7 @@ function Running({ w, ctx, wake }: { w: Workout; ctx: Ctx; wake: WakeStatus }) {
     const en = shown.entries.find((x) => x.id === cur.id)!;
     en.sets.push(set);
     setLogged({ w: shown, entry: cur.id, index: cur.sets.length });
-    setUndo({ entry: cur.id, at: set.at, run: structuredClone(before.run), text: `${cur.name} ${valueText(ctx.ex(cur.exerciseId), set)}` });
+    setUndo({ entry: cur.id, at: set.at, run: structuredClone(before.run), text: `${cur.name}, ${valueText(ctx.ex(cur.exerciseId), set)}` });
   };
   const undoSet = () => {
     if (undo) act((w, c, t) => undoLog(w, c, undo, t));
@@ -203,68 +202,85 @@ function Running({ w, ctx, wake }: { w: Workout; ctx: Ctx; wake: WakeStatus }) {
     });
 
   // ---------- one exercise ----------
-  const summaryOf = (en: Entry) => summary(ctx.ex(en.exerciseId), en.sets);
+  const lastOf = (en: Entry) => v.last[lastKey(en.exerciseId, en.warmup)];
+  const lastSet = (en: Entry, i: number) => {
+    const sets = lastOf(en)?.sets;
+    return sets?.length ? lastText(ctx.ex(en.exerciseId), sets[Math.min(i, sets.length - 1)]!) : '';
+  };
 
+  /** The sets as a table, last time beside today. The current one, or the one being fixed, opens for typing. */
   const setRows = (en: Entry, xx: Exercise, isCur: boolean) => {
-    const fields = xx.fields;
-    const last = v.last[lastKey(en.exerciseId, en.warmup)];
     const rows = [];
-    for (let i = 0; i < en.planned; i++) {
+    for (let i = 0; i < (isCur ? en.planned : en.sets.length); i++) {
       const set = en.sets[i];
+      const last = lastSet(en, i);
+      const was = <span class="was">{last || '–'}</span>;
       if (fix && fix.entry === en.id && fix.index === i) {
-        rows.push(<EditRows key={`f${i}`} label={`Set ${i + 1}`} x={xx} v={fix.vals} cls="fx" onChange={(f, n, rt) => setFix({ ...fix, vals: withValue(fix.vals, f, n, rt) })} onSides={() => setFix({ ...fix, vals: toggleSides(xx, fix.vals) })} />);
+        rows.push(<OpenSet key={`f${i}`} n={i + 1} last={last} x={xx} v={fix.vals} onChange={(f, n, rt) => setFix({ ...fix, vals: withValue(fix.vals, f, n, rt) })} onSides={() => setFix({ ...fix, vals: toggleSides(xx, fix.vals) })} />);
       } else if (set) {
         rows.push(
-          <button type="button" key={`d${i}`} class={`set ok${logged?.entry === en.id && logged.index === i ? ' just' : ''}`} aria-label={`Fix set ${i + 1}`} onClick={tap(() => setFix(fix?.entry === en.id && fix.index === i ? null : { entry: en.id, index: i, vals: structuredClone({ w: set.w, r: set.r, t: set.t, d: set.d, ...(set.right && { right: set.right }) }) }))}>
-            <span class={set.assumed ? 'as' : ''}>Set {i + 1}{set.assumed && <small style="display:block;font-size:13px">by clock</small>}</span>
-            {fields.map((f) => <span key={f}>{cell(f, set)}</span>)}
+          <button type="button" key={`d${i}`} class={`set ok${logged?.entry === en.id && logged.index === i ? ' just' : ''}`} aria-label={`Fix set ${i + 1}`} onClick={tap(() => setFix({ entry: en.id, index: i, vals: structuredClone({ w: set.w, r: set.r, t: set.t, d: set.d, ...(set.right && { right: set.right }) }) }))}>
+            <span>{i + 1}</span>{was}<b>{valueText(xx, set)}{set.assumed && <small>by clock</small>}</b>{CK}
           </button>,
         );
-      } else if (isCur && i === en.sets.length && !fix && !logged) {
-        rows.push(<EditRows key="on" label={`Set ${i + 1}`} x={xx} v={vr.draft} cls="" onChange={setDraft} onSides={() => act((w) => (w.run.draft = toggleSides(xx, w.run.draft)))} />);
+      } else if (i === en.sets.length && !fix && !logged) {
+        rows.push(vr.smallSet ? (
+          <button type="button" key="on" class="set cs" aria-expanded={false} aria-label={`Open set ${i + 1}`} onClick={tap(() => act(foldSet))}>
+            <span>{i + 1}</span>{was}<b>{valueText(xx, vr.draft)}</b><Chev folded />
+          </button>
+        ) : (
+          <OpenSet key="on" n={i + 1} last={last} x={xx} v={vr.draft} onFold={tap(() => act(foldSet))} onChange={setDraft} onSides={() => act((w) => (w.run.draft = toggleSides(xx, w.run.draft)))} />
+        ));
       } else {
-        const from = last?.sets.length ? last.sets[Math.min(i, last.sets.length - 1)]! : vr.draft;
-        rows.push(
-          <div key={`t${i}`} class="set todo">
-            <span>Set {i + 1}</span>
-            {fields.map((f) => <span key={f}>{f === 'w' && isCur ? fmt(vr.draft.w) : cell(f, from)}</span>)}
-          </div>,
-        );
+        rows.push(<div key={`t${i}`} class="set todo"><span>{i + 1}</span>{was}</div>);
       }
     }
+    return rows;
+  };
+
+  /** The current exercise: a sheet across the page. Next time's arrow and note sit right under its name. */
+  const sheet = (en: Entry, xx: Exercise) => {
+    const next = lastOf(en)?.next;
+    const after = v.entries[v.entries.indexOf(en) + 1];
     return (
-      <div style={{ '--n': fields.length }}>
-        <div class="set hd"><span />{fields.map((f) => <span key={f}>{LABEL[f]}</span>)}</div>
-        {rows}
-      </div>
+      <>
+        <div class="row hd" data-grip={en.id}>
+          <button type="button" class={`nm${en.name.length > 24 ? ' long' : ''}`} aria-expanded={true} onClick={tap(() => switchTo(en.id))}><Chev /><span>{en.name}{xx.sides && <> <small>each side</small></>}</span></button>
+          <button type="button" class="lk" aria-expanded={open === 'cue'} onClick={tap(() => setOpen(open === 'cue' ? '' : 'cue'))}>Cues</button>
+          <button type="button" class="lk" aria-expanded={open === 'ed'} onClick={tap(() => setOpen(open === 'ed' ? '' : 'ed'))}>Edit</button>
+        </div>
+        {(next?.dir || next?.note) && <p class="tip">{[next.dir && (next.dir === 'up' ? '↑ Go up' : '↓ Go down'), next.note].filter(Boolean).join('. ')}</p>}
+        {open === 'cue' && <p class="cue">{xx.cues || 'No cues yet. Add them under Edit.'}</p>}
+        {open === 'ed' && <EditPanel w={w} en={en} x={xx} ctx={ctx} after={after && !!after.warmup === !!en.warmup ? after : undefined} />}
+        <div class="set head"><span>Set</span><span>{lastOf(en)?.sets.length ? 'Last time' : 'First time'}</span><span>Today</span></div>
+        {setRows(en, xx, true)}
+      </>
     );
   };
 
-  const body = (en: Entry, xx: Exercise) => {
-    const last = v.last[lastKey(en.exerciseId, en.warmup)];
-    const i = v.entries.indexOf(en);
-    const after = v.entries[i + 1];
+  /** Done or skipped: only its name, until tapped. In the opened warm-up its sets are summed up beside it. */
+  const finished = (en: Entry, inWarmup = false) => {
+    const xx = ctx.ex(en.exerciseId);
+    const on = peek === en.id;
     return (
-      <>
-        {setRows(en, xx, true)}
-        <div class="last">
-          <div class="l1">
-            <div>
-              <span>{last?.sets.length ? 'Last time' : 'First time'}</span>
-              <br />
-              <b>{last?.sets.length ? summary(xx, last.sets) : 'No numbers yet'}</b>
-            </div>
-            {last?.next?.dir && <span class="arrow">{last.next.dir === 'up' ? '↑ Go up' : '↓ Go down'}</span>}
-          </div>
-          {last?.next?.note && <p>{last.next.note}</p>}
-          {open === 'cue' && <p class="cu"><b style="font-size:16px">Cues</b> {xx.cues || 'None yet. Add them under Edit.'}</p>}
-          <div class="acts">
-            <button type="button" onClick={tap(() => setOpen(open === 'cue' ? '' : 'cue'))}>{open === 'cue' ? 'Hide cues' : 'Cues'}</button>
-            <button type="button" onClick={tap(() => setOpen(open === 'ed' ? '' : 'ed'))}>{open === 'ed' ? 'Close' : 'Edit'}</button>
-          </div>
-          {open === 'ed' && <EditPanel w={w} en={en} x={xx} ctx={ctx} after={after && !!after.warmup === !!en.warmup ? after : undefined} />}
+      <div key={en.id} class={`ex fin${inWarmup ? ' in' : ''}`} data-ex={en.id}>
+        <div class="row">
+          <button type="button" class="nm" aria-expanded={on} onClick={tap(() => { setPeek(on ? '' : en.id); setFix(null); })}>
+            <span class="n">{en.name}</span>
+            {en.skipped ? <span class="t">Skipped</span> : inWarmup ? <span class="t">{summary(xx, en.sets)}</span> : CK}
+          </button>
         </div>
-      </>
+        {on && (
+          <div class="peek">
+            {setRows(en, xx, false)}
+            <div class="acts">
+              {en.skipped
+                ? <button type="button" class="lk" onClick={tap(() => act((w, c, t) => setSkipped(w, c, en.id, false, t)))}>Bring it back</button>
+                : <button type="button" class="lk" onClick={tap(() => act((w, c, t) => setPlanned(w, c, en.id, en.planned + 1, t)))}>Add a set</button>}
+            </div>
+          </div>
+        )}
+      </div>
     );
   };
 
@@ -272,120 +288,85 @@ function Running({ w, ctx, wake }: { w: Workout; ctx: Ctx; wake: WakeStatus }) {
     const xx = ctx.ex(en.exerciseId);
     const now = en.id === vr.cur;
     const just = logged?.entry === en.id;
-    const full = isFull(en) && !just;
-    const small = now && vr.small;
-    const side = xx.sides ? ' each side' : '';
-    const known = en.sets.length > 0 || !!v.last[lastKey(en.exerciseId, en.warmup)]?.sets.length;
-    const sub = armed === en.id ? <small class="arm">A timer is running. Tap again to switch.</small>
-      : small ? <small>{just ? `Set ${en.sets.length} logged` : `Set ${en.sets.length + 1} of ${en.planned}: ${valueText(xx, vr.draft)}${side}`}</small>
-      : full ? peek === en.id && <small>{en.skipped ? 'Skipped' : summaryOf(en)}</small>
-      : !now ? <small>{plural(en.planned, 'set')}{known ? ` ·\u2009 ${valueText(xx, prefill(v, ctx, en))}` : ''}{side}</small>
-      : xx.sides && <small>Each side</small>;
-    return (
-      <div key={en.id} class={`ex${now ? ' now' : ''}${full ? ' fin1' : ''}`} data-ex={en.id}>
-        <div class="row" data-grip={full ? undefined : en.id}>
-          <button type="button" class="nm" onClick={tap(() => (full ? setPeek(peek === en.id ? '' : en.id) : switchTo(en.id)))}>
-            {now && !full && (
-              <svg class={`chev${small ? ' up' : ''}`} viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9l7 7 7-7" /></svg>
-            )}
-            {en.name}
-            {sub}
-          </button>
-          {!full && <span class="t">{!now && en.sets.length ? `${en.sets.length} of ${en.planned} done` : `${minutes(entrySecondsLeft(v, ctx, en))} min`}</span>}
-          {full && (en.skipped ? <span class="skp">Skipped</span> : CK)}
+    if (isFull(en) && !just) return finished(en);
+    const mins = `${minutes(entrySecondsLeft(v, ctx, en))} min`;
+    if (now && !vr.small) return <div key={en.id} class="ex now" data-ex={en.id}>{sheet(en, xx)}</div>;
+    if (now) {
+      const dir = lastOf(en)?.next?.dir;
+      return (
+        <div key={en.id} class="ex now mini" data-ex={en.id}>
+          <div class="row" data-grip={en.id}>
+            <button type="button" class="nm" aria-expanded={false} onClick={tap(() => switchTo(en.id))}>
+              <Chev folded />
+              <span class="n">
+                {en.name}
+                <small>{just ? `Set ${en.sets.length} logged` : `Set ${en.sets.length + 1} of ${en.planned}, ${valueText(xx, vr.draft)}${xx.sides ? ' each side' : ''}${dir ? (dir === 'up' ? ' ↑' : ' ↓') : ''}`}</small>
+              </span>
+              <span class="t">{mins}</span>
+            </button>
+          </div>
         </div>
-        {now && !small && !full && body(en, xx)}
-        {full && peek === en.id && peeked(en, xx)}
+      );
+    }
+    return (
+      <div key={en.id} class="ex" data-ex={en.id}>
+        <div class="row" data-grip={en.id}>
+          <button type="button" class="nm" onClick={tap(() => switchTo(en.id))}>
+            <span class="n">{en.name}{armed === en.id && <small class="arm">A timer is running. Tap again to switch.</small>}</span>
+            <span class="t">{en.sets.length ? `${en.sets.length} of ${en.planned} done, ` : ''}{mins}</span>
+          </button>
+        </div>
       </div>
     );
   };
-
-  const peeked = (en: Entry, xx: Exercise) => (
-    <>
-      {setRows(en, xx, false)}
-      {en.skipped && (
-        <div class="acts in">
-          <button type="button" onClick={tap(() => act((w, c, t) => setSkipped(w, c, en.id, false, t)))}>Bring it back</button>
-        </div>
-      )}
-      {!en.skipped && (
-        <div class="acts in">
-          <button type="button" onClick={tap(() => act((w, c, t) => setPlanned(w, c, en.id, en.planned + 1, t)))}>Add a set</button>
-        </div>
-      )}
-    </>
-  );
 
   // ---------- the list ----------
   const warm = v.entries.filter((x) => x.warmup);
   const warmFolded = warm.length > 0 && warm.every(isFull) && !warm.some((x) => x.id === vr.cur);
   const units = [];
-  let foldShown = false;
+  if (warmFolded) {
+    units.push(
+      <div key="wu" class="unit">
+        <div class="ex fin">
+          <div class="row">
+            <button type="button" class="nm" aria-expanded={wu} onClick={tap(() => setWu(!wu))}>
+              <span class="n">Warm-Up</span>
+              {warm.every((x) => x.skipped) ? <span class="t">Skipped</span> : CK}
+            </button>
+          </div>
+        </div>
+        {wu && warm.map((x) => finished(x, true))}
+      </div>,
+    );
+  }
   let label = '';
   for (const b of blocksOf(v)) {
-    const key = b.map((x) => x.id).join(',');
-    if (warmFolded && b.every((x) => x.warmup)) {
-      if (!foldShown) {
-        foldShown = true;
-        units.push(
-          <div key="wu" class="unit fin">
-            <div class="row">
-              <button type="button" class="nm" onClick={tap(() => setWu(!wu))}>
-                Warm-up{wu && <small>{warm.map((x) => x.name).join(', ')}</small>}
-              </button>
-              {CK}
-            </div>
-          </div>,
-        );
-      }
-      if (!wu) continue;
-    }
+    if (warmFolded && b[0]!.warmup) continue;
     // The two groups are named while the warm-up is still open, so it's clear where a drag lands.
     if (warm.length > 0 && !warmFolded) {
-      const l = b[0]!.warmup ? 'Warm-up' : 'Exercises';
+      const l = b[0]!.warmup ? 'Warm-Up' : 'Exercises';
       if (l !== label) units.push(<h2 key={l}>{l}</h2>);
       label = l;
     }
-    if (b.length > 1) {
-      const allDone = b.every(isFull) && !b.some((x) => x.id === logged?.entry);
+    const key = b.map((x) => x.id).join(',');
+    if (b.length > 1 && !b.every((x) => isFull(x) && x.id !== logged?.entry)) {
       const g = b[0]!.group!;
       const gr = v.groupRest[g] ?? 0;
       units.push(
-        <div key={key} class={`unit sup${b.some((x) => x.id === vr.cur) ? ' has' : ''}`} data-unit={allDone ? undefined : key}>
-          <div class="bar" data-grip={allDone ? undefined : key}>
+        <div key={key} class="unit sup" data-unit={key}>
+          <div class="bar" data-grip={key}>
             <span>Superset</span>
-            {!allDone && (
-              <>
-                <button type="button" onClick={tap(() => act((w) => setGroupRest(w, g, ({ 0: 30, 30: 60, 60: 90 } as Record<number, number>)[gr] ?? 0)))}>
-                  {gr ? `Rest between: ${clk(gr)}` : 'No rest between'}
-                </button>
-                <button type="button" onClick={tap(() => act((w) => split(w, g)))}>Split</button>
-              </>
-            )}
+            <button type="button" class="lk" onClick={tap(() => act((w) => setGroupRest(w, g, ({ 0: 30, 30: 60, 60: 90 } as Record<number, number>)[gr] ?? 0)))}>
+              {gr ? `Rest between: ${clk(gr)}` : 'No rest between'}
+            </button>
+            <button type="button" class="lk" onClick={tap(() => act((w) => split(w, g)))}>Split</button>
           </div>
           {b.map(one)}
         </div>,
       );
     } else {
-      const en = b[0]!;
-      const full = isFull(en);
-      if (full && en.id !== vr.cur) {
-        const xx = ctx.ex(en.exerciseId);
-        units.push(
-          <div key={key} class="unit fin" data-ex={en.id}>
-            <div class="row">
-              <button type="button" class="nm" onClick={tap(() => setPeek(peek === en.id ? '' : en.id))}>
-                {en.name}
-                {peek === en.id && <small>{en.skipped ? 'Skipped' : summaryOf(en)}</small>}
-              </button>
-              {en.skipped ? <span class="skp">Skipped</span> : CK}
-            </div>
-            {peek === en.id && peeked(en, xx)}
-          </div>,
-        );
-      } else {
-        units.push(<div key={key} class={`unit${en.id === vr.cur ? ' has' : ''}`} data-unit={key}>{one(en)}</div>);
-      }
+      // A finished superset needs no bracket: its exercises are only checkmarks.
+      for (const en of b) units.push(<div key={en.id} class={`unit${en.id === vr.cur ? ' has' : ''}`} data-unit={isFull(en) ? undefined : en.id}>{one(en)}</div>);
     }
   }
 
@@ -404,8 +385,8 @@ function Running({ w, ctx, wake }: { w: Workout; ctx: Ctx; wake: WakeStatus }) {
     <>
       {undo && (
         <div class="nt">
-          <span>{undo.text}</span>
-          <div><button type="button" class="sg" onClick={undoSet}>Undo</button></div>
+          <span>Logged {undo.text}</span>
+          <button type="button" class="btn" onClick={undoSet}>Undo</button>
         </div>
       )}
       {!logged && nextFor && r.phase !== 'end' && (
@@ -413,14 +394,14 @@ function Running({ w, ctx, wake }: { w: Workout; ctx: Ctx; wake: WakeStatus }) {
       )}
       {assumed && r.phase === 'rest' && (
         <div class="nt">
-          <span>Logged when time ran out</span>
-          <div><button type="button" class="sg" onClick={tap(() => act((w, c, t) => stillGoing(w, c, t)))}>Still going</button></div>
+          <span>Time ran out. Logged {assumed.name}, {valueText(ctx.ex(assumed.exerciseId), assumed.sets[r.assumed!.index] ?? {}).replace(/ /g, '\u00a0')}</span>
+          <button type="button" class="btn" onClick={tap(() => act((w, c, t) => stillGoing(w, c, t)))}>Still going</button>
         </div>
       )}
       {!logged && midRound && (
         <div class="nt">
           <span>Superset</span>
-          <div><button type="button" class="sg" onClick={tap(() => act((w, c, t) => restNow(w, c, t)))}>Rest now</button></div>
+          <button type="button" class="btn" onClick={tap(() => act((w, c, t) => restNow(w, c, t)))}>Rest now</button>
         </div>
       )}
     </>
@@ -434,7 +415,7 @@ function Running({ w, ctx, wake }: { w: Workout; ctx: Ctx; wake: WakeStatus }) {
   } else if (fix && fixEntry) {
     dockBody = (
       <div class="two">
-        <button type="button" class="done" onClick={guarded(() => { act((w) => fixSet(w, fix.entry, fix.index, fix.vals)); setFix(null); })}>Save set {fix.index + 1}<span>{fixEntry.name}</span></button>
+        <button type="button" class="done stack" onClick={guarded(() => { act((w) => fixSet(w, fix.entry, fix.index, fix.vals)); setFix(null); })}>Save set {fix.index + 1}<span>{fixEntry.name}</span></button>
         <button type="button" class="alt" onClick={tap(() => setFix(null))}>Cancel</button>
       </div>
     );
@@ -442,7 +423,7 @@ function Running({ w, ctx, wake }: { w: Workout; ctx: Ctx; wake: WakeStatus }) {
     dockBody = <HoldButton key={act1} class="done" sub="All sets done" hint="Hold to finish" onHold={() => go({ name: 'finish' })}>Finish</HoldButton>;
   } else if (r.phase === 'rest' || r.phase === 'ready') {
     dockBody = (
-      <div class="ctl">
+      <div class="tri">
         <button type="button" onClick={guarded(() => act((w, _c, t) => adjust(w, -15, t)))}>−15</button>
         <HoldButton key={act1} hint="Hold" onHold={() => act((w, c, t) => skip(w, c, t))}>Skip</HoldButton>
         <button type="button" onClick={guarded(() => act((w, _c, t) => adjust(w, 15, t)))}>+15</button>
@@ -470,9 +451,9 @@ function Running({ w, ctx, wake }: { w: Workout; ctx: Ctx; wake: WakeStatus }) {
     <>
       <Header w={w} ctx={ctx} wake={wake} />
       <TopClock w={w} ctx={ctx} />
-      <div id="list" ref={list} class={logged ? 'still' : undefined}>
+      <div id="list" ref={list} class={`${logged ? 'still' : ''}${v.run.small ? ' tight' : ''}`}>
         {units}
-        <div class="unit add">
+        <div class="add">
           <select
             aria-label="Add an exercise"
             value=""
@@ -498,7 +479,7 @@ function Running({ w, ctx, wake }: { w: Workout; ctx: Ctx; wake: WakeStatus }) {
         <div class="tail">
           <button type="button" class="lk" onClick={tap(() => go({ name: 'home' }))}>Home</button>
           {r.phase !== 'end' && <button type="button" class="lk" onClick={tap(() => go({ name: 'finish' }))}>Finish early</button>}
-          <button type="button" class="lk dg" onClick={discard}>Discard workout</button>
+          <button type="button" class="lk" onClick={discard}>Discard workout</button>
         </div>
       </div>
       <div id="dock">
@@ -516,12 +497,6 @@ function dropHint(from: Entry | undefined, to: Entry | undefined, pairs: boolean
   if (!from || !to) return '';
   const warm = !!from.warmup === !!to.warmup ? '' : to.warmup ? 'Joins the warm-up' : 'Leaves the warm-up';
   return [pairs && `Superset with ${to.name}`, warm].filter(Boolean).join('. ');
-}
-
-const fmt = (n: number | undefined) => (n === undefined ? '–' : String(Math.round(n * 10) / 10));
-function cell(f: Field, v: Values): string {
-  const rt = f === 'w' ? undefined : v.right?.[f as 'r'];
-  return rt !== undefined && rt !== v[f] ? `L${fmt(v[f])}/R${fmt(rt)}` : fmt(v[f]);
 }
 
 function withValue(v: Values, f: Field, n: number, right?: boolean): Values {
@@ -543,32 +518,24 @@ function toggleSides(x: Exercise, v: Values): Values {
   return out;
 }
 
-/** The row being typed in: − / + and the numbers; a Right row when the sides differ. */
-function EditRows({ label, x, v, cls, onChange, onSides }: { label: string; x: Exercise; v: Values; cls: string; onChange: (f: Field, n: number, right?: boolean) => void; onSides: () => void }) {
+/** The set being done or fixed: its last time, then − / + and the numbers. Sides that differ get a value each; weight is shared. */
+function OpenSet({ n, last, x, v, onFold, onChange, onSides }: { n: number; last: string; x: Exercise; v: Values; onFold?: () => void; onChange: (f: Field, n: number, right?: boolean) => void; onSides: () => void }) {
   const differ = !!v.right;
-  const other = x.fields.filter((f) => f !== 'w');
+  const others = x.fields.filter((f) => f !== 'w');
+  const cell = (f: Field, right = false) => (
+    <Stepper
+      key={`${f}${right}`} value={(right ? v.right?.[f as 'r'] : undefined) ?? v[f] ?? 0} step={STEP[f]} decimals={f === 'w'} max={f === 'w' ? 2000 : 9999}
+      label={right ? `right ${UNIT[f]}` : UNIT[f]} under={differ && f !== 'w' ? `${UNIT[f]}, ${right ? 'right' : 'left'}` : UNIT[f]} onChange={(k) => onChange(f, k, right || undefined)}
+    />
+  );
+  const cells = [...x.fields.map((f) => cell(f)), ...(differ ? [x.fields.length === 2 && others.length === 1 && <span key="gap" />, ...others.map((f) => cell(f, true))] : [])].filter(Boolean);
+  const head = <><b>Set {n}</b>{onFold && <Chev />}<span>{last ? `Last time ${last}` : 'First time'}</span></>;
   return (
-    <>
-      <div class={`set on ${cls}`}>
-        <span>{label}{x.sides && <small>{differ ? 'Left' : ''}</small>}</span>
-        {x.fields.map((f) => (
-          <Stepper key={f} value={v[f] ?? 0} step={STEP[f]} decimals={f === 'w'} label={UNIT[f]} max={f === 'w' ? 2000 : 9999} onChange={(n) => onChange(f, n)} />
-        ))}
-      </div>
-      {differ && (
-        <div class={`set on r2 ${cls}`}>
-          <span>Right</span>
-          {x.fields.map((f) => f === 'w' ? <span key={f} class="same">same</span> : (
-            <Stepper key={f} value={v.right?.[f as 'r'] ?? v[f] ?? 0} step={STEP[f]} label={`right ${UNIT[f]}`} onChange={(n) => onChange(f, n, true)} />
-          ))}
-        </div>
-      )}
-      {x.sides && other.length > 0 && (
-        <div class="acts in">
-          <button type="button" onClick={onSides}>{differ ? 'Sides were the same' : 'Sides differed'}</button>
-        </div>
-      )}
-    </>
+    <div class="on">
+      {onFold ? <button type="button" class="sh" aria-expanded={true} onClick={onFold}>{head}</button> : <div class="sh">{head}</div>}
+      <div class={`st${cells.length > 1 ? ' two2' : ''}`}>{cells}</div>
+      {x.sides && others.length > 0 && <button type="button" class="lk sd" onClick={onSides}>{differ ? 'Sides were the same' : 'Sides differed'}</button>}
+    </div>
   );
 }
 
@@ -579,11 +546,9 @@ function NextStrip({ en, open, setOpen }: { en: Entry; open: boolean; setOpen: (
     <>
       <div class="nt">
         <span>{en.name} next time</span>
-        <div>
-          <button type="button" aria-label="Go down" aria-pressed={dir === 'down'} onClick={() => set('down')}>↓</button>
-          <button type="button" aria-label="Go up" aria-pressed={dir === 'up'} onClick={() => set('up')}>↑</button>
-          <button type="button" aria-label="Note" aria-pressed={open || !!en.next?.note} onClick={() => setOpen(!open)}>Note</button>
-        </div>
+        <button type="button" class="ar" aria-label="Go down" aria-pressed={dir === 'down'} onClick={() => set('down')}>↓</button>
+        <button type="button" class="ar" aria-label="Go up" aria-pressed={dir === 'up'} onClick={() => set('up')}>↑</button>
+        <button type="button" class="ar nb" aria-label="Note" aria-pressed={open || !!en.next?.note} onClick={() => setOpen(!open)}>Note</button>
       </div>
       {open && (
         <div class="nt">
@@ -685,7 +650,7 @@ function useSeconds(mark: number | undefined) {
   }, [mark]);
 }
 
-/** The timer bar: one layout for set time, get ready and rest. */
+/** The timer band: one layout for set time, get ready and rest. */
 function TopClock({ w, ctx }: { w: Workout; ctx: Ctx }) {
   const r = w.run;
   const e = current(w);
@@ -694,20 +659,21 @@ function TopClock({ w, ctx }: { w: Workout; ctx: Ctx }) {
   useSeconds(running ? r.endsAt : undefined);
   const now = Date.now();
   const left = ((r.endsAt ?? now) - now) / 1000;
-  const what = e && x ? `${e.name} ${valueText(x, r.draft)}${x.sides ? ' each side' : ''}` : '';
+  // The numbers stay on one line, however the name wraps.
+  const what = e && x ? `Then ${e.name}, ${valueText(x, r.draft).replace(/ /g, '\u00a0')}` : '';
 
-  let cls = 'work', label = '', detail = what, shown = '';
+  let cls = 'work', label = '', detail = e?.name ?? '', shown = '';
   // The stretch the bar drains over: the whole clock, or the side being done.
   let end = running && r.phase !== 'over' ? r.endsAt : undefined, len = r.len ?? 0;
   let side = '';
   if (e && x && (r.phase === 'rest' || r.phase === 'ready')) {
     const soon = r.phase === 'rest' && left <= 10;
-    cls = `rest${soon ? ' soon' : ''}`;
+    cls = r.phase === 'ready' ? 'work' : soon ? 'rest soon' : 'rest';
     label = r.phase === 'rest' ? 'Rest' : 'Get ready';
-    detail = r.phase === 'rest' ? `Next: ${what}` : e.name;
+    if (r.phase === 'rest') detail = what;
     shown = clk(left);
   } else if (e && x && r.phase === 'work') {
-    label = 'Set time';
+    label = 'Time left';
     shown = clk(left);
     if (left <= 0) {
       label = 'Over time';
@@ -719,7 +685,7 @@ function TopClock({ w, ctx }: { w: Workout; ctx: Ctx }) {
       const one = (len - SWITCH_SEC) / 2;
       const upTo = sd.side === 1 ? one : sd.side === 'switch' ? one + SWITCH_SEC : len;
       side = `${r.since}|${sd.side}`;
-      label = sd.side === 'switch' ? 'Switch sides' : `Side ${sd.side} of 2`;
+      label = sd.side === 'switch' ? 'Switch sides' : sd.side === 1 ? 'First side' : 'Second side';
       shown = clk(sd.left);
       end = r.since + upTo * 1000;
       len = sd.side === 'switch' ? SWITCH_SEC : one;
@@ -727,7 +693,6 @@ function TopClock({ w, ctx }: { w: Workout; ctx: Ctx }) {
   } else if (r.phase === 'over') {
     cls = 'rest';
     label = 'Rest over';
-    detail = what ? `Next: ${what}` : '';
     shown = clk(Math.floor(Math.max(0, -left)));
   } else if (r.phase === 'set' && e && x && workLen(x, r.draft)) {
     label = 'Set time';
@@ -752,7 +717,7 @@ function TopClock({ w, ctx }: { w: Workout; ctx: Ctx }) {
   return (
     <div id="top" class={`${cls}${end === undefined ? ' full' : ''}`} style={shown ? undefined : 'display:none'}>
       <div id="fill" ref={fill} />
-      <div class="sc"><span><b>{label}</b><small>{detail}</small></span><strong role="timer">{shown}</strong></div>
+      <div class="clk"><span><b>{label}</b><small>{detail}</small></span><strong role="timer">{shown}</strong></div>
     </div>
   );
 }
@@ -774,13 +739,13 @@ function EditPanel({ w, en, x, ctx, after }: { w: Workout; en: Entry; x: Exercis
   };
   return (
     <div class="ed">
-      <span>Sides</span>
-      <button type="button" aria-pressed={x.sides} onClick={() => set({ sides: !x.sides })}>{x.sides ? 'Each side' : 'Together'}</button>
+      <span>Each side separately</span>
+      <button type="button" aria-label="Each side separately" aria-pressed={x.sides} onClick={() => set({ sides: !x.sides })}>{x.sides ? 'On' : 'Off'}</button>
       <span>Sets</span>
       <Stepper value={en.planned} step={1} min={1} max={20} label="sets" onChange={(n) => act((w, c, t) => setPlanned(w, c, en.id, n, t))} />
       {!x.fields.includes('t') && (
         <>
-          <span>Time per {x.sides ? 'side' : 'set'}</span>
+          <span>Set time{x.sides && ', each side'}</span>
           <Stepper value={x.setSec} step={5} max={900} label="set time" show={(n) => clkOr(n, 'Off')} onChange={(n) => set({ setSec: n })} />
           {usual !== undefined && (
             <span class="hint">Your sets usually take {clk(usual)}. <button type="button" class="lk" onClick={() => set({ setSec: usual })}>Use {clk(usual)}</button></span>
@@ -822,7 +787,7 @@ function EditPanel({ w, en, x, ctx, after }: { w: Workout; en: Entry; x: Exercis
         )
       )}
       <span>Part of warm-up</span>
-      <button type="button" aria-pressed={!!en.warmup} onClick={() => act((w) => setWarmup(w, en.id, !en.warmup))}>{en.warmup ? 'Yes' : 'No'}</button>
+      <button type="button" aria-label="Part of warm-up" aria-pressed={!!en.warmup} onClick={() => act((w) => setWarmup(w, en.id, !en.warmup))}>{en.warmup ? 'On' : 'Off'}</button>
       <span>Move</span>
       <div class="tg">
         <button type="button" onClick={() => act((w) => nudge(w, en.id, -1))}>Up</button>
@@ -843,13 +808,13 @@ function EditPanel({ w, en, x, ctx, after }: { w: Workout; en: Entry; x: Exercis
         <HoldButton hint="Hold" onHold={() => act((w, c, t) => setSkipped(w, c, en.id, true, t))}>Skip</HoldButton>
         <HoldButton class="dg" hint="Hold" onHold={() => act((w, c, t) => removeEntry(w, c, en.id, t))}>Remove</HoldButton>
       </div>
-      <span class="full" style="margin-top:6px">Tracks</span>
-      <div class="tg full" style="justify-content:flex-start">
+      <span class="full">Tracks</span>
+      <div class="tg full">
         {(['w', 'r', 't', 'd'] as Field[]).map((f) => (
           <button type="button" key={f} aria-pressed={x.fields.includes(f)} onClick={() => toggleField(f)}>{{ w: 'Weight', r: 'Reps', t: 'Time', d: 'Distance' }[f]}</button>
         ))}
       </div>
-      <span class="full" style="margin-top:6px">Cues</span>
+      <span class="full">Cues</span>
       <textarea class="full" value={x.cues} placeholder="What to remember" onChange={(ev) => set({ cues: ev.currentTarget.value.trim() })} />
     </div>
   );

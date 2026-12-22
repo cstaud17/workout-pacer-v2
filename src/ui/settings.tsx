@@ -54,7 +54,7 @@ export function Settings() {
       {err && <div class="err">{err}</div>}
       {msg && <div class="unit ok-msg"><div class="pad"><p>{msg}</p></div></div>}
       {pending && (
-        <div class="unit card">
+        <div class="card">
           <div class="pad">
             {pending.kind === 'v1' ? (
               <>
@@ -69,7 +69,7 @@ export function Settings() {
                 <p>It replaces everything in the app now: {plural(pending.data.exercises.length, 'exercise')}, {plural(pending.data.templates.length, 'template')}, {plural(pending.data.workouts.length, 'workout')}.</p>
               </>
             )}
-            <div class="tg" style="justify-content:flex-start">
+            <div class="tg">
               <button type="button" class="btn solid" onClick={() => void apply()}>{pending.kind === 'v1' ? 'Bring it in' : 'Replace'}</button>
               <button type="button" class="btn" onClick={() => setPending(null)}>Cancel</button>
             </div>
@@ -81,7 +81,7 @@ export function Settings() {
         <div class="pad">
           <p>Your workouts live only in this phone's browser. {st.lastBackupAt ? `Last backup: ${day(st.lastBackupAt)}.` : 'No backup yet.'}</p>
           <p class="sm">{kept === true ? 'This phone has agreed to keep the app’s data.' : kept === false ? 'This phone may clear the app’s data if space runs low, so back up often. Installing to the home screen helps.' : ''}</p>
-          <div class="tg" style="justify-content:flex-start">
+          <div class="tg">
             <button type="button" class="btn solid" onClick={() => void backUp().then((r) => r !== 'cancelled' && setMsg(r === 'shared' ? 'Backup shared.' : 'Backup saved to Downloads.'))}>Back up now</button>
             <label class="btn" style="display:inline-grid;place-content:center">
               Restore or import V1

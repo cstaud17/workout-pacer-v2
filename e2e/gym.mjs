@@ -7,8 +7,8 @@ const browser = await launch();
 const W = 390, H = 844;
 
 /** A phone from the home screen: what it reports for its bars, and how much iOS already took off the page. */
-async function open({ top = 47, bottom = 34, taken = 0, clock = true } = {}) {
-  const p = await phone(browser, { viewport: { width: W, height: H - taken }, screen: { width: W, height: H } });
+async function open({ top = 47, bottom = 34, taken = 0, clock = true, size: [w, h] = [W, H] } = {}) {
+  const p = await phone(browser, { viewport: { width: w, height: h - taken }, screen: { width: w, height: h } });
   if (clock) await p.page.clock.install({ time: Date.now() });
   await p.page.addInitScript(([t, b]) => {
     Object.defineProperty(navigator, 'standalone', { value: true });
@@ -42,28 +42,32 @@ const db = (page) => page.evaluate(() => new Promise((res) => {
 }));
 const rgb = (loc, prop = 'backgroundColor') => loc.evaluate((el, p) => getComputedStyle(el)[p], prop);
 
+/** Last time for every set of the current exercise, from the open set and the table around it. */
+const lastTimes = async (page) => (await page.locator('.now .on .sh > span, .now .set:not(.head) .was').allInnerTexts()).map((x) => x.replace('Last time ', '')).join(', ');
+
 async function layout() {
   console.log('Layout');
   for (const [name, o, gap, pad] of [
     ['page covers the screen', {}, 34, 47],
     ['page starts below the status bar', { top: 0, taken: 47 }, 34, 0],
-    ['iOS already took both bars off', { taken: 81 }, 12, 0],
-    ['no home bar', { top: 0, bottom: 0, taken: 20 }, 12, 0],
+    ['iOS already took both bars off', { taken: 81 }, 14, 0],
+    ['no home bar', { top: 0, bottom: 0, taken: 20 }, 14, 0],
   ]) {
     const { page, ctx } = await open(o);
     await importV1(page);
     const at = async () => page.evaluate(() => {
-      const d = document.getElementById('dock').getBoundingClientRect(), h = document.querySelector('header').getBoundingClientRect();
-      const t = document.querySelector('header span').getBoundingClientRect();
-      return { below: innerHeight - d.bottom, left: d.left, headTop: h.top, text: t.top, bg: getComputedStyle(document.querySelector('header')).backgroundColor };
+      const d = document.querySelector('#dock button').getBoundingClientRect();
+      // Home starts with the green block, under a strip of paper for the phone's clock; the workout with its quiet line.
+      const h = document.querySelector('header, .strip'), t = document.querySelector('header span, .hero p').getBoundingClientRect();
+      return { below: innerHeight - d.bottom, left: d.left, headTop: h.getBoundingClientRect().top, text: t.top, bg: getComputedStyle(h.matches('header') ? h : document.getElementById('app')).backgroundColor, strip: h.matches('.strip') ? h.getBoundingClientRect().height : undefined };
     });
     const a = await at();
     await page.locator('#dock button').tap();
     await page.waitForSelector('#list');
     const b = await at();
     for (const [w, x] of [['home', a], ['workout', b]]) {
-      check(Math.round(x.below) === gap && x.left === 12, `${name}, ${w}: ${Math.round(x.below)} px under the button`);
-      check(x.headTop === 0 && x.text >= pad + 8 && x.text <= pad + 24 && x.bg === 'rgb(245, 242, 232)', `${name}, ${w}: solid to the top, text at ${Math.round(x.text)}`);
+      check(Math.round(x.below) === gap && x.left === 14, `${name}, ${w}: ${Math.round(x.below)} px under the button`);
+      check(x.headTop === 0 && x.text >= pad + 8 && x.text <= pad + 30 && (x.strip ?? pad) === pad && x.bg === 'rgb(243, 238, 221)', `${name}, ${w}: solid to the top, text at ${Math.round(x.text)}`);
     }
     if (gap === 34 && pad) {
       const clear = await page.locator('#list').evaluate((l) => {
@@ -103,7 +107,7 @@ async function buttons() {
   await skip.tap();
   check((await top.innerText()).includes('Get ready'), 'a tap on Skip does nothing');
   await hold(page, skip);
-  check((await top.innerText()).includes('Set time'), 'holding Skip starts the set');
+  check((await top.innerText()).includes('Time left'), 'holding Skip starts the set');
 
   // Done
   await run(800);
@@ -126,7 +130,7 @@ async function buttons() {
   await run(1000);
   check((await list.locator('.now .nm').innerText()).startsWith('Band walk'), 'then it moves on');
   await dock.getByRole('button', { name: 'Undo' }).tap();
-  check((await list.locator('.now .nm').innerText()).startsWith('Bike') && await logged() === 0 && (await top.innerText()).includes('Set time'), 'Undo goes back to the set, clock still running');
+  check((await list.locator('.now .nm').innerText()).startsWith('Bike') && await logged() === 0 && (await top.innerText()).includes('Time left'), 'Undo goes back to the set, clock still running');
   await run(800);
   await hold(page, done);
   await run(5000);
@@ -140,10 +144,10 @@ async function buttons() {
   await hold(page, done);
   await run(1000);
   const rest = (await top.innerText()).replace(/\s+/g, ' ');
-  check(rest.startsWith('Rest Next: Back squat 185 × 5 1:59'), `rest bar: ${rest}`);
+  check(rest.startsWith('Rest Then Back squat, 185 × 5 1:59'), `rest bar: ${rest}`);
   const s3 = await size(), c3 = await rgb(page.locator('#fill'));
   check(s1 === s2 && s2 === s3, `one size for every timer (${s1})`);
-  check(c1 === 'rgb(29, 74, 50)' && c2 === 'rgb(53, 124, 88)' && c3 === c2, 'set time dark green, rest and get ready lighter');
+  check(c1 === 'rgb(23, 63, 43)' && c2 === c1 && c3 === 'rgb(47, 116, 80)', 'set time and get ready dark green, rest lighter');
   await shot(page, 'g06-rest');
   const sync = () => page.evaluate(() => {
     const [m, sec] = document.querySelector('#top strong').textContent.split(':').map(Number);
@@ -164,12 +168,12 @@ async function buttons() {
   check(Math.abs(y.shown - y.bar) <= 1.3 && y.shown < 30, `right again after the screen was locked (${y.shown} s, bar at ${y.bar.toFixed(1)} s)`);
   check(await page.locator('#top.soon').count() === 0, 'no gold before the last 10 seconds');
   await run((y.shown - 9) * 1000);
-  check(await rgb(page.locator('#fill')) === 'rgb(244, 181, 46)', 'gold in the last 10 seconds');
+  check(await rgb(page.locator('#fill')) === 'rgb(242, 177, 52)', 'gold in the last 10 seconds');
   await shot(page, 'g07-last-seconds');
   await dock.getByRole('button', { name: '−15' }).tap();
-  check((await top.innerText()).includes('Next:') && (await top.innerText()).includes('0:05'), '−15 leaves 5 seconds, never ends the rest');
+  check((await top.innerText()).includes('Then ') && (await top.innerText()).includes('0:05'), '−15 leaves 5 seconds, never ends the rest');
   await run(6000);
-  check((await top.innerText()).includes('Rest over') && await rgb(top) === 'rgb(53, 124, 88)', 'rest over is green again');
+  check((await top.innerText()).includes('Rest over') && await rgb(top) === 'rgb(47, 116, 80)', 'rest over is green again');
   await run(3000);
   await shot(page, 'g08-rest-over');
 
@@ -178,19 +182,19 @@ async function buttons() {
   await list.getByRole('button', { name: 'more set time' }).tap();
   await run(50);
   check(await list.locator('input[aria-label="get-ready time"]').inputValue() === '0:10', 'get ready reads 0:10');
-  const warm = list.getByRole('button', { name: 'No', exact: true });
+  const warm = list.getByRole('button', { name: 'Part of warm-up' });
   await warm.tap();
   const names = async () => (await list.locator('h2, .row .nm').allInnerTexts()).map((x) => x.split('\n')[0]);
-  check((await names()).slice(0, 4).join() === 'Warm-up,Bike,Band walk,Back squat', `Part of warm-up moves it up (${(await names()).slice(0, 6).join(', ')})`);
+  check((await names()).slice(0, 4).join() === 'Warm-Up,Bike,Band walk,Back squat', `Part of warm-up moves it up (${(await names()).slice(0, 6).join(', ')})`);
   await shot(page, 'g09-edit-warmup');
-  await list.getByRole('button', { name: 'Yes', exact: true }).tap();
-  await btn(page, 'Close').tap();
+  await warm.tap();
+  await btn(page, 'Edit').tap();
 
   // Units
-  for (const [n, want] of [['Dead bug', '10, 10 reps each side'], ['Plank', '45, 45, 40 sec'], ['Suitcase carry', '50 × 40, 40 yd each side']]) {
+  for (const [n, want] of [['Dead bug', '10 reps, 10 reps each side'], ['Plank', '45 sec, 45 sec, 40 sec'], ['Suitcase carry', '50 × 40 yd, 50 × 40 yd each side'], ['Lat pulldown', '100 × 10 reps, 100 × 10 reps, 100 × 9 reps']]) {
     await row(n).locator('.nm').tap();
     if (await list.locator('small.arm').count()) await row(n).locator('.nm').tap();
-    const got = await list.locator('.now .l1 b').innerText();
+    const got = await lastTimes(page) + ((await list.locator('.now .nm').innerText()).includes('each side') ? ' each side' : '');
     check(got === want, `last time for ${n}: ${got}`);
   }
 
@@ -219,7 +223,7 @@ async function removing() {
   const begin = async () => { await dock.getByRole('button', { name: /^Start/ }).tap(); await page.waitForSelector('#list'); };
   const squat = async (lb) => {
     await list.locator('.row', { hasText: 'Back squat' }).first().locator('.nm').tap();
-    if (lb) { await list.locator('.set.on input[aria-label=lb]').fill(String(lb)); await page.keyboard.press('Enter'); }
+    if (lb) { await list.locator('.on input[aria-label=lb]').fill(String(lb)); await page.keyboard.press('Enter'); }
     await run(800);
     await hold(page, doneB);
     await run(1000);
@@ -257,9 +261,9 @@ async function removing() {
   await squat(300);
   await btn(page, 'Finish early').tap();
   await run(800);
-  await dock.getByRole('button', { name: /^Finish/ }).tap();
+  await dock.getByRole('button', { name: /^Save/ }).tap();
   await dock.getByRole('button', { name: /^Done/ }).tap();
-  check((await page.locator('.today').innerText()).includes('Session C'), 'finishing moved the rotation on');
+  check((await page.locator('.hero').innerText()).includes('Session C'), 'finishing moved the rotation on');
   check(await rec.count() === 2, 'two in Recent');
   await rec.first().locator('.nm').tap();
   await shot(page, 'g13-recent');
@@ -269,10 +273,10 @@ async function removing() {
   await dlg.getByRole('button', { name: 'Delete workout' }).tap();
   await page.waitForTimeout(150);
   now = await db(page);
-  check(JSON.stringify(now) === JSON.stringify(before) && (await page.locator('.today').innerText()).includes('Session B'), 'deleted: rotation back to Session B, reminder count back');
+  check(JSON.stringify(now) === JSON.stringify(before) && (await page.locator('.hero').innerText()).includes('Session B'), 'deleted: rotation back to Session B, reminder count back');
   await begin();
   await list.locator('.row', { hasText: 'Back squat' }).first().locator('.nm').tap();
-  check(await list.locator('.now .l1 b').innerText() === '185 × 5, 5, 4 reps', 'last time falls back to the session before');
+  check(await lastTimes(page) === '185 × 5 reps, 185 × 5 reps, 185 × 4 reps', 'last time falls back to the session before');
   await btn(page, 'Discard workout').tap();
   await dlg.getByRole('button', { name: 'Discard workout' }).tap();
 
@@ -285,7 +289,7 @@ async function removing() {
   check((await db(page)).workouts.length === 0 && await rec.count() === 0, 'the V1 workout is gone');
   await begin();
   await list.locator('.row', { hasText: 'Back squat' }).first().locator('.nm').tap();
-  check((await list.locator('.now .last').innerText()).includes('First time'), 'with no session left, it is the first time');
+  check((await list.locator('.now').innerText()).includes('First time'), 'with no session left, it is the first time');
   check(errors.length === 0, `no page errors ${errors.join(' / ')}`);
   await ctx.close();
 }
@@ -312,17 +316,71 @@ async function templates() {
     return hint;
   };
   const h1 = await drag('One-arm row', 'Bike', 0.95);
-  check(h1 === 'Joins the warm-up' && (await names()).slice(0, 5).join() === 'Warm-up,Bike,One-arm row,Band walk,Exercises', `dragged into the warm-up (${(await names()).slice(0, 5).join(', ')})`);
+  check(h1 === 'Joins the warm-up' && (await names()).slice(0, 5).join() === 'Warm-Up,Bike,One-arm row,Band walk,Exercises', `dragged into the warm-up (${(await names()).slice(0, 5).join(', ')})`);
   const h2 = await drag('Bike', 'Back squat', 0.95);
-  check(h2 === 'Leaves the warm-up' && (await names()).slice(0, 6).join() === 'Warm-up,One-arm row,Band walk,Exercises,Back squat,Bike', `dragged out of it (${(await names()).slice(0, 6).join(', ')})`);
+  check(h2 === 'Leaves the warm-up' && (await names()).slice(0, 6).join() === 'Warm-Up,One-arm row,Band walk,Exercises,Back squat,Bike', `dragged out of it (${(await names()).slice(0, 6).join(', ')})`);
   await drag('Bike', 'Incline press', 0.5);
   check(await p.locator('.unit.sup', { hasText: 'Bike' }).count() === 1, 'dropped on the middle: a superset');
   await p.locator('.row', { hasText: 'Face pull' }).first().locator('.nm').tap();
-  await p.getByRole('button', { name: 'No', exact: true }).tap();
+  await p.getByRole('button', { name: 'Part of warm-up' }).tap();
   check((await names()).indexOf('Face pull') === 3, 'the setting under Edit does the same');
   await shot(page, 'g16-template');
   check(errors.length === 0, `no page errors ${errors.join(' / ')}`);
   await ctx.close();
+}
+
+/** The sheet of 2026-12-22: folding the exercise and the set, thirteen on one screen, long names, wide numbers, a superset. */
+async function sheet() {
+  console.log('Sheet');
+  for (const [phoneName, o] of [['390 × 844', {}], ['393 × 852 with a Dynamic Island', { top: 59, size: [393, 852] }]]) {
+    const { page, ctx, errors } = await open(o);
+    const dock = page.locator('#dock'), list = page.locator('#list');
+    const run = (ms) => page.clock.runFor(ms);
+    const row = (n) => list.locator('.row', { hasText: n }).first();
+    const small = !!o.size;
+    await importV1(page);
+    // Session C has 13 exercises, 2 of them warm-ups.
+    await page.locator('.r', { hasText: 'Session C' }).tap();
+    check((await page.locator('.hero').innerText()).includes('13 exercises'), `${phoneName}: picked Session C`);
+    const home = (await page.locator('.unit > div.r').allInnerTexts()).map((x) => x.replace(/\s+/g, ' '));
+    check(home.length === 12 && /^Warm-Up \d+ min$/.test(home[0]) && home.every((x) => /^[\w -]+ \d+ min$/.test(x)), `home lists exercises with minutes only (${home.slice(0, 3).join(', ')}…)`);
+    await dock.getByRole('button', { name: /^Start/ }).tap();
+    for (let i = 0; i < 2; i++) { await run(800); await hold(page, dock.getByRole('button', { name: /^Start|^Done/ })); await run(200); if (await dock.getByRole('button', { name: /^Skip/ }).count()) { await run(800); await hold(page, dock.getByRole('button', { name: /^Skip/ })); await run(800); await hold(page, dock.getByRole('button', { name: /^Done/ })); } await run(7000); }
+    check(await list.locator('.fin').count() === 1 && await list.locator('h2').count() === 0, 'a done warm-up is one row');
+
+    // The set folds by itself, and stays folded as the workout moves on.
+    const setHead = list.locator('.now .sh');
+    await setHead.tap();
+    check(await list.locator('.now .on').count() === 0 && (await list.locator('.set.cs').innerText()).replace(/\s+/g, ' ') === '1 185 × 5 reps 185 × 5', 'the current set shrinks to a table row');
+    if (small) await shot(page, 's01-set-folded');
+    await run(800);
+    await hold(page, dock.getByRole('button', { name: /^Done/ }));
+    await run(1000);
+    check((await list.locator('.set.cs').innerText()).startsWith('2'), 'and the next set stays shrunk');
+    await row('Incline press').locator('.nm').tap();
+    check(await list.locator('.now .set.cs').count() === 1, 'on another exercise too');
+    const tip = await list.locator('.now').evaluate((n) => { const a = n.querySelector('.hd').getBoundingClientRect(), b = n.querySelector('.tip').getBoundingClientRect(); return [n.querySelector('.tip').textContent, Math.round(b.top - a.bottom)]; });
+    check(tip[0] === '↑ Go up' && tip[1] === 0, `next time’s arrow sits right under the name (${tip.join(', ')})`);
+    await list.locator('.now .nm').tap();
+    check(await list.locator('.now.mini').count() === 1, 'folding the exercise is separate');
+    await list.locator('.now .nm').tap();
+    check(await list.locator('.now .set.cs').count() === 1, 'and leaves the set as it was');
+    await page.reload();
+    await page.waitForSelector('#list');
+    check(await list.locator('.now .set.cs').count() === 1, 'kept after closing the app');
+    await list.locator('.now .set.cs').tap();
+    check(await list.locator('.now .on').count() === 1, 'a tap opens it again');
+
+    // Thirteen exercises on one screen, with the timer band showing.
+    await list.locator('.now .nm').tap();
+    await list.evaluate((l) => (l.scrollTop = 0));
+    const fit = await list.evaluate((l) => ({ n: l.querySelectorAll('.unit').length, over: Math.round(l.querySelector('.unit:last-of-type') && [...l.querySelectorAll('.unit')].at(-1).getBoundingClientRect().bottom - l.getBoundingClientRect().bottom) }));
+    check(fit.n === 12 && fit.over <= 0 && await page.locator('#top').isVisible(), `13 exercises fit without scrolling, ${-fit.over} px to spare`);
+    await shot(page, `s02-minimized-${small ? 'island' : 'notch'}`);
+    check(await list.evaluate((l) => l.scrollWidth <= l.clientWidth), 'nothing runs off the side');
+    check(errors.length === 0, `no page errors ${errors.join(' / ')}`);
+    await ctx.close();
+  }
 }
 
 /** In real time: the bar moves in small steps on every frame, and script stays out of it. */
@@ -359,12 +417,12 @@ async function smooth() {
 }
 
 // Each part has its own phone, so they run side by side; the timing check runs alone after them.
-// `node e2e/gym.mjs removing` runs one part.
-const only = process.argv[2];
-const all = { layout, buttons, removing, templates };
-const parts = await Promise.allSettled(Object.entries(all).filter(([k]) => !only || k === only).map(([, f]) => f()));
+// `node e2e/gym.mjs removing sheet` runs only those parts.
+const only = process.argv.slice(2);
+const all = { layout, buttons, removing, templates, sheet };
+const parts = await Promise.allSettled(Object.entries(all).filter(([k]) => !only.length || only.includes(k)).map(([, f]) => f()));
 for (const p of parts) if (p.status === 'rejected') check(false, `stopped: ${p.reason?.stack ?? p.reason}`);
-if (!only || only === 'smooth') await smooth();
+if (!only.length || only.includes('smooth')) await smooth();
 await browser.close();
 s.close();
 console.log(failures() ? `\n${failures()} checks failed` : '\nAll checks passed');

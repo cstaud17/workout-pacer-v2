@@ -168,7 +168,8 @@ export function undoLog(w: Workout, ctx: Ctx, u: Undo, now: number) {
   const e = entry(w, u.entry);
   if (!e || e.sets.at(-1)?.at !== u.at) return;
   e.sets.pop();
-  w.run = structuredClone(u.run);
+  const { smallSet } = w.run;
+  w.run = { ...structuredClone(u.run), smallSet };
   // Its time ran out meanwhile: wait for me, rather than let the clock log it again at once.
   if (w.run.phase === 'work' && (w.run.endsAt ?? 0) <= now && ctx.ex(e.exerciseId).autoRest) settle(w, 'set', now);
 }
@@ -250,6 +251,11 @@ export function go(w: Workout, ctx: Ctx, id: string, now: number) {
   delete w.run.nextFor;
   w.run.setStart = now;
   settle(w, 'set', now);
+}
+
+/** Shrinks the current set to a table row, or opens it. Separate from folding the exercise, and it stays that way. */
+export function foldSet(w: Workout) {
+  w.run.smallSet = !w.run.smallSet;
 }
 
 /** −15 / +15 on a rest or get-ready clock. It never ends the clock: only Skip does. */

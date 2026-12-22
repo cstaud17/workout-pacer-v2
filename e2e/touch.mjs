@@ -32,7 +32,7 @@ await page.locator('input[type=file]').setInputFiles(writeFixture());
 await page.getByRole('button', { name: 'Bring it in' }).tap();
 await page.getByText('Brought in').waitFor();
 await page.getByRole('button', { name: '‹ Back' }).tap();
-const gap = await page.evaluate(() => innerHeight - document.getElementById('dock').getBoundingClientRect().bottom);
+const gap = await page.evaluate(() => innerHeight - document.querySelector('#dock button').getBoundingClientRect().bottom);
 check(Math.round(gap) === 34, `real safe-area value: ${Math.round(gap)} px under the button with a home bar`);
 await page.locator('#dock button').tap();
 const list = page.locator('#list');

@@ -22,17 +22,18 @@ function setTyping(on: boolean) {
   document.body.classList.toggle('typing', typing.on);
 }
 
-/** Long values get smaller type, sized from the cell's width (see .step input in style.css), so 167.5 fits. */
-const fit = (text: string) => ({ '--len': Math.max(2, text.length) });
+/** Long values get smaller type, sized from the cell's width (see .step input in style.css), so 167.5 fits. A point or colon is half a digit wide. */
+const fit = (text: string) => ({ '--len': Math.max(2, text.length - (text.match(/[.,:]/g)?.length ?? 0) / 2) });
 
 /** Keeps the field above the keypad: the page is sized to what is visible, then the field scrolled into view. */
 function keepInView(el: HTMLElement) {
   const go = () => {
     window.scrollTo(0, 0);
     el.scrollIntoView({ block: 'nearest' });
+    // The unit under the number stays in view with it.
     const box = el.closest('#list, .page');
     if (box) {
-      const r = el.getBoundingClientRect(), b = box.getBoundingClientRect();
+      const r = (el.closest('.step') ?? el).getBoundingClientRect(), b = box.getBoundingClientRect();
       if (r.bottom > b.bottom - 12) box.scrollTop += r.bottom - b.bottom + 24;
       if (r.top < b.top + 8) box.scrollTop -= b.top - r.top + 24;
     }
@@ -101,10 +102,10 @@ export function Num({ value, onChange, label, decimals, min = 0, max = 99999, sh
   );
 }
 
-/** − number + */
-export function Stepper(p: Props & { step: number; big?: boolean }) {
-  const bump = (d: number) => {
-    const v = Math.min(p.max ?? 99999, Math.max(p.min ?? 0, Math.round((p.value + d * p.step) * 10) / 10));
+/** − number +, with its unit under the number where `under` is given. */
+export function Stepper(p: Props & { step: number; under?: string; /** Where − and + go, when that isn't one step away. */ next?: (d: 1 | -1) => number }) {
+  const bump = (d: 1 | -1) => {
+    const v = p.next ? p.next(d) : Math.min(p.max ?? 99999, Math.max(p.min ?? 0, Math.round((p.value + d * p.step) * 10) / 10));
     p.onChange(v);
   };
   return (
@@ -112,6 +113,7 @@ export function Stepper(p: Props & { step: number; big?: boolean }) {
       <button type="button" aria-label={`less ${p.label}`} onPointerDown={(e) => e.preventDefault()} onClick={() => bump(-1)}>−</button>
       <b><Num {...p} /></b>
       <button type="button" aria-label={`more ${p.label}`} onPointerDown={(e) => e.preventDefault()} onClick={() => bump(1)}>+</button>
+      {p.under && <i>{p.under}</i>}
     </div>
   );
 }

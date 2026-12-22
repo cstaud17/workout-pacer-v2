@@ -5,6 +5,15 @@ import { execSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { check, failures, hold, launch, OUT, phone, server, shot, Taps, writeFixture } from './lib.mjs';
 
+// Two workouts that don't depend on each other, so they can run side by side: `run.mjs log` (logging, timers,
+// folding, cues, the other screens) and `run.mjs change` (supersets, sides, closing, dragging, finishing).
+const only = ['log', 'change'].filter((x) => process.argv.includes(x));
+if (!only.length) {
+  const { spawnSync } = await import('node:child_process');
+  if (!process.argv.includes('--no-build')) execSync('npm run build', { stdio: 'inherit' });
+  process.exit(['log', 'change'].map((x) => spawnSync(process.execPath, ['e2e/run.mjs', x, '--no-build'], { stdio: 'inherit' }).status).some(Boolean) ? 1 : 0);
+}
+const part = only[0];
 if (!process.argv.includes('--no-build')) execSync('npm run build', { stdio: 'inherit' });
 const s = await server();
 const browser = await launch();
@@ -30,7 +39,12 @@ const switchTo = async (n, tapper = (l) => l.tap()) => {
 /** A timed set with nothing logged yet has only Start: go through get ready to its clock. */
 const startNow = async () => { await startIt(); if (await skipBtn().count()) await skipIt(); };
 const current = () => list.locator('.now .nm').first().innerText();
+/** The band's text on one line, with plain spaces. */
+const band = async () => (await page.locator('#top').innerText()).replace(/\s+/g, ' ');
+const resting = async () => /^Rest (?!over)/.test(await band());
 const run = (ms) => page.clock.runFor(ms);
+/** A long wait: jumps over its uneventful start, then plays the last 15 seconds in full. */
+const wait = async (ms) => { if (ms > 20_000) await page.clock.fastForward(ms - 15_000); await run(Math.min(ms, 15_000 + (ms > 20_000 ? 0 : 5000))); };
 /** Past the guard against accidental taps on a dock button that just appeared. */
 const settle = () => run(800);
 const text = () => page.locator('body').innerText();
@@ -62,6 +76,7 @@ check((await text()).includes('Session B') && (await text()).includes('14 exerci
 await shot(page, '02-home');
 
 // ---------- start, warm-ups ----------
+if (part === 'log') {
 console.log('Workout');
 t.reset();
 await t.tap(startBtn());
@@ -71,34 +86,39 @@ await shot(page, '03-start');
 await startIt();
 check((await text()).includes('Get ready'), 'get-ready countdown');
 await skipIt();
-check(await page.locator('#top.work').isVisible(), 'set clock running');
+check((await band()).startsWith('Time left Bike'), 'set clock running');
 await run(5000);
 await shot(page, '04-timer');
 await logIt();
 check((await current()).startsWith('Band walk'), 'band walk next');
 await logIt();
-check(await list.locator('.unit.fin', { hasText: 'Warm-up' }).isVisible(), 'warm-ups fold into one line');
+check(await list.locator('.fin', { hasText: 'Warm-Up' }).isVisible(), 'warm-ups fold into one line');
 check(await list.locator('.nm', { hasText: 'Bike' }).count() === 0, 'folded warm-ups hide their names');
-const wu = list.locator('.unit.fin .nm', { hasText: 'Warm-up' });
+const wu = list.locator('.fin .nm', { hasText: 'Warm-Up' });
 await wu.tap();
-check((await list.innerText()).includes('Bike, Band walk'), 'warm-up line reopens');
+const wuText = (await list.locator('.fin.in').allInnerTexts()).map((x) => x.replace(/\s+/g, ' ')).join(' | ');
+check(/^Bike 0:0\d|^Bike \d+ sec/.test(wuText) && wuText.includes('Band walk 15 reps'), `warm-up line opens to what was done (${wuText})`);
+await shot(page, '04b-warmup-open');
+await list.locator('.fin.in .nm', { hasText: 'Band walk' }).tap();
+check(await list.getByRole('button', { name: 'Fix set 1' }).count() === 1, 'a warm-up set can still be fixed');
+await list.locator('.fin.in .nm', { hasText: 'Band walk' }).tap();
 await wu.tap();
 
 // ---------- log as filled in ----------
 check((await current()).startsWith('Back squat'), 'back squat is current');
-const w0 = await list.locator('.set.on input[aria-label=lb]').inputValue();
+const w0 = await list.locator('.on input[aria-label=lb]').inputValue();
 check(w0 === '185', `pre-filled weight from last time (${w0})`);
 await settle();
 t.reset();
 await t.hold(doneBtn());
 budget('log a set as filled in', t.reset(), 1);
 await run(1000);
-check(await page.locator('body.resting').count() === 1, 'resting');
-check((await page.locator('#top').innerText()).includes('Next: Back squat 185 × 5'), 'rest shows what is next');
+check(await resting(), 'resting');
+check((await band()).includes('Then Back squat, 185 × 5'), 'rest shows what is next');
 await shot(page, '05-rest');
 
 // ---------- typing while the rest ends ----------
-const wIn = list.locator('.set.on input[aria-label=lb]');
+const wIn = list.locator('.on input[aria-label=lb]');
 t.reset();
 await t.tap(wIn);
 await run(20);
@@ -108,7 +128,7 @@ check(fits, '167.5 fits without being cut off');
 await shot(page, '06-typing');
 await wIn.fill('');
 await page.keyboard.type('190');
-await run(125_000);
+await wait(125_000);
 check(await wIn.evaluate((el) => document.activeElement === el), 'keypad stays open when the rest ends');
 check((await wIn.inputValue()) === '190', 'typed value kept when the rest ends');
 check((await page.locator('#top').innerText()).includes('Rest over'), 'rest over shows');
@@ -126,11 +146,26 @@ await shot(page, '07-over-or-set');
 
 // ---------- minimize ----------
 await nameBtn('Back squat').tap();
-check((await list.locator('.now .nm small').innerText()).startsWith('Set 3 of 3'), 'minimized shows the next set');
+check((await list.locator('.now .nm small').innerText()).startsWith('Set 3 of 3, 190 × 4'), 'minimized shows the next set');
 await shot(page, '07b-minimized');
 await logIt();
 await skipIt();
-check(await list.locator('.now .set').count() === 0 || !(await current()).startsWith('Back squat'), 'stays minimized as the workout advances');
+check(await list.locator('.now .set').count() === 0 && (await current()).startsWith('One-arm row'), 'stays minimized as the workout advances');
+await logIt();
+await skipIt();
+check(await list.locator('.now .set').count() === 0 && (await list.locator('.now .nm small').innerText()).startsWith('Set 2 of 3'), 'and as the next exercise’s sets are logged');
+
+// ---------- finished: a checkmark, and its sets when tapped ----------
+const sqRow = list.locator('.ex.fin', { hasText: 'Back squat' });
+check((await sqRow.innerText()).trim() === 'Back squat', 'a finished exercise shows only its name');
+await sqRow.locator('.nm').tap();
+await sqRow.getByRole('button', { name: 'Fix set 1' }).tap();
+await sqRow.getByRole('button', { name: 'less reps' }).tap();
+await shot(page, '07c-fixing');
+await settle();
+await dock.getByRole('button', { name: /^Save set 1/ }).tap();
+check(/185 × 5 reps\s+185 × 4/.test(await sqRow.getByRole('button', { name: 'Fix set 1' }).innerText()), 'its set is fixed, last time beside it');
+await sqRow.locator('.nm').tap();
 
 // ---------- switch, cues, plank ----------
 t.reset();
@@ -143,8 +178,9 @@ check((await list.innerText()).includes('Elbows under shoulders'), 'cues show');
 await shot(page, '08-cues');
 await startIt();
 await run(10_500);
-check(await page.locator('#top.work').count() === 1, 'plank clock starts after get-ready');
-await run(46_000);
+check((await list.locator('.ex', { hasText: 'One-arm row' }).innerText()).replace(/\s+/g, ' ').startsWith('One-arm row 1 of 3 done, '), 'a partly done exercise says so');
+check((await band()).startsWith('Time left Plank'), 'plank clock starts after get-ready');
+await wait(46_000);
 check((await dock.innerText()).includes('Still going'), 'plank logged by the clock offers Still going');
 await shot(page, '09-still-going');
 await btn('Still going', dock).tap();
@@ -152,6 +188,24 @@ await run(6000);
 await logIt();
 const pl = await list.locator('.has .set.ok, .now .set.ok').allInnerTexts();
 check(pl.some((x) => /5[0-9]/.test(x)), `still going adds the extra seconds (${pl.join(' | ').replace(/\n/g, ' ')})`);
+await skipIt();
+
+}
+
+if (part === 'change') {
+// ---------- some of everything first, for the note ----------
+await startBtn().tap();
+await startNow();
+await logIt();
+await switchTo('Back squat');
+await list.locator('.on input[aria-label=lb]').fill('167.5');
+await page.keyboard.press('Enter');
+await logIt();
+await skipIt();
+await switchTo('Plank');
+await startNow();
+await run(20_000);
+await logIt();
 await skipIt();
 
 // ---------- superset made halfway ----------
@@ -167,10 +221,10 @@ budget('pair two exercises', t.reset(), 3);
 check(await list.locator('.unit.sup', { hasText: 'Face pull' }).count() === 1, 'superset block made halfway');
 await shot(page, '10-superset');
 await logIt();
-check((await current()).startsWith('Face pull') && !(await page.locator('body.resting').count()), 'no rest between superset exercises');
+check((await current()).startsWith('Face pull') && !(await resting()), 'no rest between superset exercises');
 await shot(page, '11-superset-mid');
 await logIt();
-check(await page.locator('body.resting').count() === 1 && (await current()).startsWith('Incline press'), 'rest after the round, then back to incline press');
+check(await resting() && (await current()).startsWith('Incline press'), 'rest after the round, then back to incline press');
 t.reset();
 await t.tap(list.locator('.bar').getByRole('button', { name: 'Split' }));
 budget('split a superset', t.reset(), 3);
@@ -181,17 +235,17 @@ await skipIt();
 await switchTo('Calf raise');
 t.reset();
 await t.tap(btn('Edit', list));
-await t.tap(list.getByRole('button', { name: 'Together' }));
+await t.tap(list.getByRole('button', { name: 'Each side separately' }));
 budget('switch one and two sides', t.reset(), 3);
-check((await list.innerText()).includes('Each side'), 'calf raise is now each side');
-await list.getByRole('button', { name: 'Each side', exact: true }).tap();
+check((await current()).includes('each side'), 'calf raise is now each side');
+await list.getByRole('button', { name: 'Each side separately' }).tap();
 await list.getByRole('button', { name: 'Wait for me' }).tap();
 check(await list.getByRole('button', { name: 'Start rest' }).count() === 1, 'calf raise starts rest by itself');
 await shot(page, '12-edit');
-await btn('Close', list).tap();
+await btn('Edit', list).tap();
 await startNow();
-await run(31_000);
-check((await dock.innerText()).includes('Logged when time ran out'), 'unfinished auto-advance set is logged as assumed');
+await wait(31_000);
+check((await dock.innerText()).includes('Time ran out. Logged Calf raise'), 'unfinished auto-advance set is logged as assumed');
 check((await list.innerText()).includes('by clock') || (await list.locator('.unit', { hasText: 'Calf raise' }).innerText()).includes('1 of 2'), 'assumed set marked');
 await shot(page, '13-assumed');
 
@@ -214,23 +268,26 @@ if (await skipBtn().count()) await skipIt(); // the rest may have ended during t
 // ---------- a weighted carry, sides that differ, next time ----------
 await switchTo('Suitcase carry');
 await shot(page, '13c-carry');
-check((await list.locator('.set.on input[aria-label=lb]').inputValue()) === '50' && (await list.locator('.set.on input[aria-label=yd]').inputValue()) === '40', 'carry filled 50 lb × 40 yd from V1 meters');
+check((await list.locator('.on input[aria-label=lb]').inputValue()) === '50' && (await list.locator('.on input[aria-label=yd]').inputValue()) === '40', 'carry filled 50 lb × 40 yd from V1 meters');
 await logIt();
 await skipIt();
 await btn('Sides differed', list).tap();
-const right = list.locator('.set.on.r2');
+const right = list.locator('.now .on');
 await right.getByRole('button', { name: 'less right yd' }).tap();
 await right.getByRole('button', { name: 'less right yd' }).tap();
 await shot(page, '14-sides-differ');
 await logIt();
 check((await dock.innerText()).includes('Suitcase carry next time'), 'next-time arrows after the last set');
 await dock.getByRole('button', { name: 'Go up' }).tap();
+await dock.getByRole('button', { name: 'Note' }).tap();
+await dock.locator('input').fill('Slower on the way down');
+await page.keyboard.press('Enter');
 await shot(page, '15-next-time');
 await skipIt();
 
 // ---------- drag ----------
 const box = async (n) => (await list.locator('[data-unit]', { hasText: n }).first().boundingBox());
-const order = async () => (await list.locator('.unit .nm').allInnerTexts()).map((x) => x.split('\n')[0]);
+const order = async () => (await list.locator('.unit .nm').allInnerTexts()).map((x) => x.split('\n')[0].replace(/ each side$/, ''));
 const drag = async (from, toY) => {
   const g = await list.locator('[data-grip]', { hasText: from }).first().boundingBox();
   const x = g.x + 90, y = g.y + g.height / 2;
@@ -257,7 +314,7 @@ await shot(page, '16-dragged');
 // ---------- no-drag reorder ----------
 await switchTo('Pallof press');
 await btn('Edit', list).tap();
-const open = async () => (await list.locator('[data-unit] .nm').allInnerTexts()).map((x) => x.split('\n')[0]);
+const open = async () => (await list.locator('[data-unit] .nm').allInnerTexts()).map((x) => x.split('\n')[0].replace(/ each side$/, ''));
 const o3 = await open();
 const prev = o3[o3.indexOf('Pallof press') - 1];
 await list.getByRole('button', { name: 'Up', exact: true }).tap();
@@ -267,11 +324,13 @@ check(o4.indexOf('Pallof press') === o4.indexOf(prev) - 1, `Move up in Edit move
 // ---------- finish ----------
 console.log('Finish');
 await btn('Finish early').tap();
+check(!(await page.locator('.hero').innerText()).includes('undefined') && /minutes?\n/.test(await page.locator('.hero').innerText()), 'finish leads with the minutes');
+check(await page.locator('.r', { hasText: 'Bike' }).count() === 0, 'no arrows for warm-ups');
 await shot(page, '17-finish');
 await page.getByRole('button', { name: '4', exact: true }).tap();
 t.reset();
 await settle();
-await t.tap(dock.getByRole('button', { name: /^Finish/ }));
+await t.tap(dock.getByRole('button', { name: /^Save/ }));
 budget('save to Obsidian from the finish screen', t.reset(), 1);
 const opened = await page.evaluate(() => window.__opened);
 check(opened.length === 1 && opened[0].startsWith('obsidian://new?vault=Main&file=Health%2FFitness%2FWorkout%20Log%2F'), 'Obsidian link');
@@ -282,16 +341,37 @@ const saved = await page.evaluate(() => new Promise((res) => {
   r.onsuccess = () => { const q = r.result.transaction('workouts').objectStore('workouts').getAll(); q.onsuccess = () => res(q.result); };
 }));
 writeFileSync(`${OUT}/workouts.json`, JSON.stringify(saved));
-check(/\| Suitcase carry +\| 2 sets per side \| 50 x 40yd +\| 50 x L40yd \/ R30yd \|[ |]*next: up \|/.test(note), 'note has the weighted carry with sides that differed');
+check(/\| Suitcase carry +\| 2 sets per side \| 50 x 40yd +\| 50 x L40yd \/ R30yd \|[ |]*next: up; Slower on the way down \|/.test(note), 'note has the weighted carry with sides that differed');
 check(note.includes('energy: 4'), 'note has energy');
 await shot(page, '18-saved');
 await dock.getByRole('button', { name: /^Done/ }).tap();
 await page.locator('.rec', { hasText: 'Session B' }).first().getByRole('button').first().tap();
 check(await btn('Send again').count() === 1, 'home lists the workout with Send again');
-check((await text()).includes('Session C'), 'rotation moved on to Session C');
+check((await page.locator('.hero').innerText()).includes('Session C'), 'rotation moved on to Session C');
+check(/Session B\s+Last done today/.test(await text()), 'home says when the other one was last done');
 await shot(page, '19-home-after');
 
+// ---------- next time's arrow and note, the time after ----------
+await page.getByRole('button', { name: 'more minutes' }).tap();
+await page.locator('.hero', { hasText: 'about 4' }).waitFor();
+check(await page.locator('.field input').inputValue() === '45 min' && await page.locator('s').count() > 0, 'a time limit starts at 45 min and suggests cuts in the list');
+const cutName = await page.locator('s').last().innerText();
+await page.locator('.r', { hasText: cutName }).tap();
+await page.locator('.r', { hasText: cutName }).locator('text=Kept').waitFor();
+await page.getByRole('button', { name: 'less minutes' }).tap();
+for (let i = 0; i < 6 && await page.locator('.field input').inputValue() !== 'None'; i++) await page.getByRole('button', { name: 'less minutes' }).tap();
+check(await page.locator('.field input').inputValue() === 'None', 'and goes back to None');
+await startBtn().tap();
+await switchTo('Suitcase carry');
+check(await list.locator('.now .tip').innerText() === '↑ Go up. Slower on the way down', 'next time, the arrow and note are right under the name');
+await shot(page, '19c-next-time-tip');
+}
+
+if (part === 'log') {
 // ---------- other screens ----------
+await btn('Home').tap();
+await shot(page, '19b-home-resume');
+check((await page.locator('.hero').innerText()).includes('Under way since'), 'home offers to resume');
 for (const [b, n] of [['Templates', '20-templates'], ['Exercises', '22-exercises'], ['Settings', '24-settings']]) {
   await btn(b).first().tap();
   await shot(page, n);
@@ -306,6 +386,7 @@ for (const [b, n] of [['Templates', '20-templates'], ['Exercises', '22-exercises
     await btn('‹ Back').tap();
   }
   await btn('‹ Back').tap();
+}
 }
 
 check(errors.length === 0, `no page errors${errors.length ? ': ' + errors.join(' / ') : ''}`);

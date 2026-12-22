@@ -14,7 +14,8 @@
     "preact": "^11.3.0"
   },
   "devDependencies": {
-    "@fontsource-variable/overpass": "^5.3.1",
+    "@fontsource-variable/sofia-sans": "^5.3.1",
+    "@fontsource-variable/sofia-sans-condensed": "^5.3.1",
     "@preact/preset-vite": "^2.10.6",
     "@types/node": "^26.6.12",
     "fake-indexeddb": "^6.2.9",

@@ -2,7 +2,7 @@ import { expect, test } from 'vitest';
 import { begin, byEx, ids, sec, T0 } from './testkit';
 import {
   addEntry, adjust, advance, blocksOf, current, done, entrySecondsLeft, go, move, nudge, pair, removeEntry, restNow, setGroupRest,
-  setNext, setPlanned, setSkipped, sideAt, skip, split, start, stillGoing, swap, SWITCH_SEC, workLen, fixSet, setWarmup, undoLog,
+  setNext, setPlanned, setSkipped, sideAt, skip, split, start, stillGoing, swap, SWITCH_SEC, workLen, fixSet, foldSet, setWarmup, undoLog,
 } from './workout';
 
 test('a whole workout runs to the end, resting after each set', () => {
@@ -218,6 +218,25 @@ test('tapping the current exercise folds it; tapping another opens that one', ()
   expect(w.run.small).toBe(true);
   go(w, ctx, byEx(w, 'pl').id, T0 + sec(6));
   expect(w.run.small).toBe(false);
+});
+
+test('the current set shrinks separately, and stays that way as the workout moves on', () => {
+  const { w, ctx } = begin();
+  foldSet(w);
+  expect([w.run.smallSet, w.run.small]).toEqual([true, undefined]);
+  go(w, ctx, byEx(w, 'sq').id, T0);
+  const before = { entry: w.run.cur!, run: structuredClone(w.run) };
+  done(w, ctx, T0 + sec(30));
+  skip(w, ctx, T0 + sec(31));
+  expect(w.run.smallSet).toBe(true);
+  go(w, ctx, w.run.cur!, T0 + sec(32)); // fold the exercise and open it again
+  go(w, ctx, w.run.cur!, T0 + sec(33));
+  go(w, ctx, byEx(w, 'pl').id, T0 + sec(34));
+  expect([w.run.smallSet, w.run.small]).toEqual([true, false]);
+  foldSet(w); // opened since: Undo leaves it open
+  undoLog(w, ctx, { ...before, at: byEx(w, 'sq').sets[0]!.at }, T0 + sec(35));
+  expect(byEx(w, 'sq').sets).toHaveLength(0);
+  expect(w.run.smallSet).toBe(false);
 });
 
 test('a superset can be made and split even with sets done, and blocks move', () => {

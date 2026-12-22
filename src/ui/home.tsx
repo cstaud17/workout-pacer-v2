@@ -1,12 +1,12 @@
 // Opening the app: today's workout, already chosen from the rotation. One tap starts it.
 import { useMemo, useState } from 'preact/hooks';
 import { cutToFit, itemSeconds, minutes, todaysTemplate } from '../core/plan';
-import type { Template, Workout } from '../core/types';
+import type { Template, TemplateItem, Workout } from '../core/types';
 import { isFull } from '../core/workout';
 import { active, deleteWorkout, discardActive, go, startFrom, useStore } from '../store';
 import { ask } from './ask';
-import { sendToObsidian } from './common';
-import { day, plural, summary } from './format';
+import { Cover, sendToObsidian } from './common';
+import { day, lastDone, plural, summary, time } from './format';
 import { Stepper } from './num';
 
 export function Home() {
@@ -21,7 +21,6 @@ export function Home() {
   const t: Template | undefined = d.templates.find((x) => x.id === pick) ?? today;
   const fit = useMemo(() => (t && limit ? cutToFit(d, t, limit) : undefined), [t, limit, d.exercises, d.workouts]);
   const cut = (fit?.cut ?? []).filter((c) => !kept.includes(c));
-  const total = t ? t.items.filter((i) => !cut.includes(i.id)).reduce((a, i) => a + itemSeconds(d, i), 0) : 0;
   const name = (exId: string) => d.exercises.find((x) => x.id === exId)?.name ?? 'Missing exercise';
   const recent = d.workouts.filter((x) => x.status === 'done').sort((a, b) => b.startedAt - a.startedAt).slice(0, 6);
   const others = d.templates.filter((x) => !x.archived && x.id !== t?.id);
@@ -29,61 +28,79 @@ export function Home() {
   if (w) {
     const left = w.entries.filter((e) => !isFull(e)).length;
     return (
-      <Shell dock={<button type="button" class="done" onClick={() => go({ name: 'workout' })}>Resume<span>{w.title}</span></button>}>
-        <div class="unit card today"><div class="pad"><span>Under way since {new Date(w.startedAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}</span><b>{w.title}</b><span>{left ? `${plural(left, 'exercise')} to go` : 'All sets done'}</span></div></div>
+      <Cover
+        above={`Under way since ${time(w.startedAt)}`} title={w.title} below={left ? `${plural(left, 'exercise')} to go` : 'All sets done'}
+        dock={<button type="button" class="done" onClick={() => go({ name: 'workout' })}>Resume<span>{w.title}</span></button>}
+      >
         <Links />
         <div class="tail">
-          <button type="button" class="lk dg" onClick={() => ask({ title: 'Discard this workout?', text: ['Its sets will be gone for good. Nothing is saved or sent to Obsidian.'], yes: 'Discard workout', no: 'Keep it', onYes: discardActive })}>Discard workout</button>
+          <button type="button" class="lk" onClick={() => ask({ title: 'Discard this workout?', text: ['Its sets will be gone for good. Nothing is saved or sent to Obsidian.'], yes: 'Discard workout', no: 'Keep it', onYes: discardActive })}>Discard workout</button>
         </div>
-      </Shell>
+      </Cover>
     );
   }
 
+  const secs = (list: TemplateItem[]) => list.reduce((a, i) => a + itemSeconds(d, i), 0);
+  const inItems = t ? t.items.filter((i) => !cut.includes(i.id)) : [];
+  const warm = inItems.filter((i) => i.warmup);
+  const lastOf = (tid: string) => d.workouts.reduce((m, x) => (x.status === 'done' && x.templateId === tid ? Math.max(m, x.startedAt) : m), 0);
+
   return (
-    <Shell
-      dock={t ? <button type="button" class="done" onClick={() => startFrom(t, { fromRotation: !pick || pick === today?.id, cut })}>Start<span>{t.name}</span></button> : undefined}
+    <Cover
+      above={!t ? 'Workout Pacer' : pick && pick !== today?.id ? 'Picked' : d.settings.rotation.length ? 'Today, from your rotation' : 'Today'}
+      title={t?.name ?? 'No workouts yet'}
+      below={t && `${plural(inItems.length, 'exercise')}, about ${minutes(secs(inItems))} min`}
+      dock={t && (
+        <button type="button" class="done" onClick={() => startFrom(t, { fromRotation: !pick || pick === today?.id, cut })}>
+          Start<span>{warm.length ? 'Warm-up first' : inItems[0] ? `${name(inItems[0].exerciseId)} first` : ''}</span>
+        </button>
+      )}
     >
       {!t && (
         <div class="unit"><div class="pad">
-          <p><b>No workouts yet.</b></p>
           <p>Bring in your V1 backup from Settings, or make a template.</p>
-          <div class="acts"><button type="button" onClick={() => go({ name: 'settings' })}>Settings</button><button type="button" onClick={() => go({ name: 'templates' })}>Templates</button></div>
+          <div class="acts"><button type="button" class="lk" onClick={() => go({ name: 'settings' })}>Settings</button><button type="button" class="lk" onClick={() => go({ name: 'templates' })}>Templates</button></div>
         </div></div>
       )}
       {t && (
-        <div class="unit card today">
-          <div class="pad">
-            <span>{pick && pick !== today?.id ? 'Picked' : d.settings.rotation.length ? 'Today, from your rotation' : 'Today'}</span>
-            <b>{t.name}</b>
-            <span>{plural(t.items.length - cut.length, 'exercise')}, about {minutes(total)} min</span>
-          </div>
-          <div class="field">
+        <>
+          <div class="field f1">
             <span>Time limit</span>
-            <Stepper value={limit} step={5} max={240} label="minutes" show={(n) => (n ? `${n} min` : 'None')} onChange={(n) => { setLimit(n); setKept([]); }} />
+            <Stepper
+              value={limit} step={5} max={240} label="minutes" next={(k) => (!limit ? (k > 0 ? 45 : 0) : limit + k * 5 < 20 ? 0 : Math.min(240, limit + k * 5))}
+              show={(n) => (n ? `${n} min` : 'None')} onChange={(n) => { setLimit(n); setKept([]); }} />
           </div>
-          {limit > 0 && t.items.map((i) => {
+          {warm.length > 0 && <div class="unit"><div class="r"><span>Warm-Up</span><span class="t">{minutes(secs(warm))} min</span></div></div>}
+          {t.items.filter((i) => !i.warmup).map((i) => {
+            // A time limit suggests what to cut, right in the list; a tap keeps it, or cuts it again.
             const isCut = cut.includes(i.id);
-            const wasCut = fit?.cut.includes(i.id);
+            const mins = `${minutes(itemSeconds(d, i))} min`;
             return (
-              <button type="button" key={i.id} class="cutrow" disabled={!wasCut} onClick={() => setKept(isCut ? [...kept, i.id] : kept.filter((k) => k !== i.id))}>
-                {isCut ? <s>{name(i.exerciseId)}</s> : <span>{name(i.exerciseId)}</span>}
-                <span class="r">{isCut ? 'Cut, tap to keep' : wasCut ? 'Kept' : ''}</span>
-              </button>
+              <div key={i.id} class="unit">
+                {fit?.cut.includes(i.id) ? (
+                  <button type="button" class="r" onClick={() => setKept(isCut ? [...kept, i.id] : kept.filter((k) => k !== i.id))}>
+                    {isCut ? <s>{name(i.exerciseId)}</s> : <span>{name(i.exerciseId)}</span>}
+                    <span class={`t${isCut ? ' do' : ''}`}>{isCut ? 'Cut, tap to keep' : `Kept, ${mins}`}</span>
+                  </button>
+                ) : <div class="r"><span>{name(i.exerciseId)}</span><span class="t">{mins}</span></div>}
+              </div>
             );
           })}
-        </div>
+        </>
       )}
       {others.length > 0 && (
         <>
-          <h2>Pick another</h2>
-          <div class="unit">
-            {others.map((o) => (
-              <button type="button" key={o.id} class="li" onClick={() => { setPick(o.id); setKept([]); }}>
-                <span>{o.name}<small>{plural(o.items.length, 'exercise')}</small></span>
-                <span class="r">{d.settings.rotation.includes(o.id) ? 'In rotation' : ''}</span>
-              </button>
-            ))}
-          </div>
+          <h2>Do another instead</h2>
+          {others.map((o) => {
+            const at = lastOf(o.id);
+            return (
+              <div key={o.id} class="unit">
+                <button type="button" class="r" onClick={() => { setPick(o.id); setKept([]); document.querySelector('.page')?.scrollTo(0, 0); }}>
+                  <span>{o.name}</span><span class="t">{at ? lastDone(at, Date.now()) : 'Not done yet'}</span>
+                </button>
+              </div>
+            );
+          })}
         </>
       )}
       {recent.length > 0 && (
@@ -95,7 +112,7 @@ export function Home() {
         </>
       )}
       <Links />
-    </Shell>
+    </Cover>
   );
 }
 
@@ -118,8 +135,8 @@ function Recent({ w, open, toggle }: { w: Workout; open: boolean; toggle: () => 
       <div class="li">
         <button type="button" class="nm" aria-expanded={open} onClick={toggle}>{w.title}<small>{day(w.startedAt)}{w.fromV1 ? ', from V1' : ''}</small></button>
         {inVault
-          ? <span class="r">{w.fromV1 ? 'In Obsidian' : 'Sent'}</span>
-          : <button type="button" class="r go" onClick={() => sendToObsidian(w)}>Send to Obsidian</button>}
+          ? <span class="side">{w.fromV1 ? 'In Obsidian' : 'Sent'}</span>
+          : <button type="button" class="lk" onClick={() => sendToObsidian(w)}>Send to Obsidian</button>}
       </div>
       {open && (
         <div class="more">
@@ -128,8 +145,8 @@ function Recent({ w, open, toggle }: { w: Workout; open: boolean; toggle: () => 
             return <p key={e.id}>{e.name}<span>{summary(x ?? { fields: ['w', 'r'], sides: false }, e.sets)}</span></p>;
           })}
           <div class="acts">
-            {!w.fromV1 && w.exportedAt && <button type="button" onClick={() => sendToObsidian(w)}>Send again</button>}
-            <button type="button" class="dg" onClick={remove}>Delete workout</button>
+            {!w.fromV1 && w.exportedAt && <button type="button" class="lk" onClick={() => sendToObsidian(w)}>Send again</button>}
+            <button type="button" class="lk dg" onClick={remove}>Delete workout</button>
           </div>
         </div>
       )}
@@ -144,15 +161,5 @@ function Links() {
       <button type="button" class="lk" onClick={() => go({ name: 'exercises' })}>Exercises</button>
       <button type="button" class="lk" onClick={() => go({ name: 'settings' })}>Settings</button>
     </div>
-  );
-}
-
-function Shell({ dock, children }: { dock?: preact.ComponentChildren; children: preact.ComponentChildren }) {
-  return (
-    <>
-      <header><span>Workout Pacer</span><span>{day(Date.now())}</span></header>
-      <div class="page">{children}</div>
-      {dock && <div id="dock">{dock}</div>}
-    </>
   );
 }

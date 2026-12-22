@@ -23,7 +23,7 @@ export function App() {
   return (
     <>
       {s.problem && (
-        <button type="button" class="err" style="margin:6px 8px;text-align:left" onClick={() => setState({ problem: undefined })}>
+        <button type="button" class="err" onClick={() => setState({ problem: undefined })}>
           {s.problem} <u>OK</u>
         </button>
       )}

@@ -1,5 +1,42 @@
 # Decisions
 
+## The sheet design, 2026-12-22
+
+The design message comes first, then `workout-sheet-mockup.html` for look and layout, then the gym fixes below for behavior, then the spec. Where an older entry describes the look, this section replaces it.
+
+**The current exercise**
+
+- **Last time keeps its unit** (`45 × 10 reps`), though the mockup leaves "reps" out, because you asked for units on last time. Today's column is short, as in the mockup.
+- **Shrinking the current set lasts for that workout.** The next workout starts with it open. Undo doesn't change it.
+- **"Sides differed" sits inside the open set.** It adds a second number for the right side, labeled "left" and "right".
+- **A very long name (over 24 letters) is set a little smaller**, so it takes two lines rather than three.
+- **With nothing logged before**, the column says "First time" and shows a dash.
+- **Resting no longer shrinks the exercise.** The mockup keeps it whole; minimizing is now yours to choose.
+
+**The list**
+
+- **Rows are slightly shorter while the exercise is minimized** (43 px instead of 46), so 13 exercises fit above the buttons with the timer band showing. Names that take two lines need more room. "Add an exercise" and the links are a short scroll below.
+- **In the opened Warm-Up row, each exercise can be tapped to fix its sets**, not only seen.
+- **A finished superset loses its bracket**; its exercises are then ordinary finished rows.
+
+**The timer band**
+
+- **Get ready is dark green, like a set**, as in the mockup. Only rest is the lighter green.
+- **The words are the mockup's:** "Time left", "First side", "Second side", "Then Incline press, 50 × 8".
+
+**Home and finish**
+
+- **The green block starts below the phone's status bar**, not behind it, because iOS writes the clock there in dark text.
+- **Warm-ups are one "Warm-Up" row on the home screen**, with their minutes together.
+- **A time limit marks its cuts in that same list.** "+" starts at 45 minutes, and going below 20 turns it off, as in the mockup. Any number can be typed.
+- **The finish screen lists no sets**, as in the mockup: only the arrows, and the note if I wrote one. Warm-ups are left out unless they were given an arrow or note.
+- **The big button says "Save", and Back sits beside it.** The backup reminder comes right after saving, as before.
+- **The home screen icon is unchanged.** iOS would only pick up a new one after reinstalling.
+
+**Tests**
+
+- **Long rests in the tests skip their uneventful middle** and play the last 15 seconds in full. The suites run as independent parts side by side.
+
 ## Gym fixes, 2026-12-22
 
 These win over anything older below, and over the spec.

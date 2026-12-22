@@ -4,7 +4,7 @@ Build a new app for my iPhone that runs my gym workouts. It's a web app I add to
 
 > **Updated 2026-12-18, after the mockup review.** The chosen design is `mockups/workout-blocks-mockup.html` (the "blocks" mockup). Order of priority: my message of 2026-12-18, then that mockup, then this file. This file has been rewritten to match both.
 >
-> **Changed 2026-12-22, after testing at the gym.** `workout-list-mockup.html` is now the design: one checklist on cream, not blocks, and rest no longer turns the screen green. Where this file says otherwise (the look, grips, single-tap Done, Start beside Done, gold for "go"), the "Gym fixes" section of `DECISIONS.md` wins.
+> **Changed 2026-12-22, twice.** First the gym fixes, then a new design: `workout-sheet-mockup.html`, which replaced the list mockup (now in `mockups/`). Order of priority now: the design message of 2026-12-22, the sheet mockup for look and layout, the "Gym fixes" section of `DECISIONS.md` for how things behave, then this file. The workout screen and Design sections below describe the sheet.
 
 ## Goal
 
@@ -24,22 +24,23 @@ Nothing else is a goal. Charts, analytics and history browsing belong in Persona
 
 ## The workout screen
 
-This is the app. Everything else is secondary. It follows the blocks mockup closely: its look, layout and behavior. Its code is a throwaway reference, and its grey state menu is not part of the app.
+This is the app. Everything else is secondary. It follows the sheet mockup closely: its look, layout and behavior. Its code is a throwaway reference, and its state menu is not part of the app.
 
 **Layout, top to bottom:**
 - A small, quiet line: minutes left and the projected finish time.
-- The **clock block**, a rounded block at the top used for both sets and rest: set time, side 1 or 2, over time, rest countdown and what's next. It's hidden when there is nothing to time.
-- The **list of exercise blocks**, which scrolls. The rest of the workout stays visible during rest.
-- The **dock** at the bottom, which holds only buttons: Done, Start, −15 / Skip / +15, Save set, the next-time arrows and Still going.
+- The **timer band**, full width, with one layout for set, get ready and rest: what it is, the exercise (and what's next during rest), and huge numbers. It drains as time passes, and is gold only in the last 10 seconds of rest. It's hidden when there is nothing to time.
+- The **list of exercises**, split by thin lines, which scrolls.
+- The **buttons** at the bottom: Done, Start, −15 / Skip / +15, Save set, and above them Undo, Still going, Rest now and the next-time arrows.
 
-**Exercise blocks:**
-- Each exercise is its own rounded block. A superset is one block holding its exercises.
-- Dragging a block by its grip reorders it. Dropping it on the middle of another block makes a superset. Dragging must work well with a thumb on a real iPhone: no accidental scrolling or text selection, and the list scrolls when the drag nears an edge. Edit also offers a no-drag way to reorder and to pair.
-- The current exercise is open: a dark green header with its name, then its sets in a table (weight, reps, time or distance), the current set with − / + and the numbers, last session's numbers, my next-time arrow and note, and Cues and Edit.
-- Tapping the current exercise's name minimizes it to one line showing the next set. It stays minimized as the workout advances, until I open it or tap another exercise.
-- Upcoming exercises show their name, "each side" if two-sided, and their minutes (or "1 of 3 done").
-- Finished exercises show only a checkmark. Tapping one opens it so I can see and fix its sets.
-- Warm-ups start expanded and work exactly like normal exercises. Once they're all done, they fold into one "Warm-up" line I can reopen.
+**The list:**
+- The current exercise is a **full-width sheet**. Under its name sit next time's arrow and note, then a table with last time beside today for each set. The current set is open, with − / + and the numbers.
+- Tapping its name minimizes it to one line with the next set. It stays minimized as I log sets, until I tap it or another exercise. Minimized, 13 exercises fit on one iPhone screen once the warm-up is done.
+- Tapping the current set's header shrinks it to a table row; tapping again opens it. This is remembered as the workout advances, and is separate from minimizing the exercise.
+- Remaining exercises show only their minutes, plus "1 of 3 done" if partly done.
+- Finished exercises show only the name and a checkmark (or "Skipped"). Tapping one opens its sets so I can fix them.
+- Warm-ups are listed on their own while I do them. When all are done they collapse into one finished row, "Warm-Up", which I can tap to see.
+- A superset is marked by a bracket down the left side.
+- Press and hold a row to drag it: between rows reorders, onto the middle of another makes a superset. Edit also offers a no-drag way to reorder and to pair.
 - Small labels must be readable at arm's length.
 
 **Typing numbers:** tapping any weight, reps, time or distance opens the iPhone number keypad with the current value selected. Weight allows decimals. The − and + buttons stay. The same goes for set time and rest under Edit. Values like 167.5 must fit without being cut off. The keypad must not cover the number I'm editing. If a timer ends or the screen updates while I'm typing, the keypad stays open and what I typed is kept.
@@ -84,7 +85,7 @@ When I finish, ask once whether to save those changes to the template. Never int
 A free web app can't alert me while the phone is locked, and I've accepted that. Design around it:
 
 - Keep the screen awake for the whole workout, and turn that back on whenever I return to the app. If the phone refuses (Low Power Mode, for example), tell me clearly.
-- **Make rest readable from a few feet away**, with the phone on a bench: a huge countdown in the clock block, and what's next with its weight and reps. The screen turns deep green during rest, and the open block shrinks so the rest of the workout stays in view.
+- **Make rest readable from a few feet away**, with the phone on a bench: a huge countdown in the timer band, and what's next with its weight and reps.
 - When rest ends, beep and make a full-screen change I'd notice out of the corner of my eye. Give a short warning at 10 seconds.
 - The beep should play over my music without stopping it. iPhones don't let web apps vibrate, and the silent switch can mute the beep, so never rely on sound alone.
 - Guard against accidental taps while the screen stays on.
@@ -104,11 +105,11 @@ These settings live on the exercise, with one compact editor that opens from the
 
 ## Next time
 
-After an exercise's last set, the dock offers an optional up or down arrow, and an optional short note. Skipping them takes no taps. Next time I do that exercise, both show prominently in its block. They don't change the filled-in numbers.
+After an exercise's last set, the dock offers an optional up or down arrow, and an optional short note. Skipping them takes no taps. Next time I do that exercise, both show right under its name. They don't change the filled-in numbers.
 
 ## Before and after
 
-- **Before:** opening the app shows today's workout, already chosen from my rotation. One tap starts it. I can pick another, or set a time limit and have it suggest what to cut.
+- **Before:** opening the app shows today's workout, already chosen from my rotation, and its exercises with their minutes only. One tap starts it. I can pick another, or set a time limit and have it suggest what to cut.
 - **After:** a short summary, optional notes, energy (1-5) and pain, then one tap to save to Obsidian. After every three workouts, the finish screen reminds me to make a backup.
 - **Templates:** simple to build and reorder. They don't need to be fancy.
 
@@ -167,10 +168,10 @@ V1 is at `C:\dev\workout_pacer`. Treat it as **read-only**.
 
 **It must not look AI-made.** This matters as much as the features. It should look like one person with taste designed it for one purpose.
 
-**Chosen direction: the blocks mockup.** Cream blocks (`#fbf7e7`) on a sage ground (`#d9e0c3`), deep trail-sign green (`#1d4a32`) for the open block's header, the clock and the dock, and gold (`#f4b52e`) for "go" and rest over. Rest turns the ground deep green. The typeface is Overpass (drawn from US highway signs), bundled for offline use, with numerals that line up. **The rounded blocks are intentional**, even though the list below says to avoid rounded cards.
+**Chosen direction: the sheet mockup.** Cream paper (`#f3eedd`), with the current exercise as a lighter sheet (`#fffdf5`) across it between two forest green lines. Forest green (`#173f2b`) for the timer band, the buttons and the start of the home and finish screens; moss (`#d3e2b4`) for the set being done; gold (`#f2b134`) only for the last 10 seconds of rest. The typefaces are Sofia Sans, and Sofia Sans Condensed for numbers, bundled for offline use.
 
 **Avoid the usual AI look:**
-- Pill-shaped everything, soft shadows, gradients, glows or frosted glass (the rounded blocks of the chosen mockup are the exception)
+- Pill-shaped everything, soft shadows, gradients, glows or frosted glass
 - The default "tasteful cream" look: an elegant serif headline, a terracotta accent and lots of empty space
 - Fake texture: paper grain, torn edges, leaves, trees or handwriting fonts
 - Emoji, decorative icons, tiny all-caps labels above every section, a colored stripe down the side of boxes
@@ -179,7 +180,7 @@ V1 is at `C:\dev\workout_pacer`. Treat it as **read-only**.
 
 **Do this instead:**
 - Build hierarchy from type size, weight, alignment and spacing. Use thin rules or plain space to separate things, not boxes.
-- Choose one typeface with excellent numerals that line up in columns, and bundle it so it works offline. The numbers are the main visual.
+- Choose one typeface family with excellent numerals that line up in columns, and bundle it so it works offline. The numbers are the main visual.
 - Use a small palette where every color has a job. Keep strong contrast under bright gym lights.
 - Make it dense but calm, like a good printed form. One memorable idea is enough.
 - Keep motion to what explains a change. No animation for show.

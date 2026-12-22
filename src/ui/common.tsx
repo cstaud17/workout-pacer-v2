@@ -4,6 +4,20 @@ import { obsidianUrl, workoutToNote } from '../core/note';
 import type { Workout } from '../core/types';
 import { getState, go, setSettings, updateWorkout, type Screen } from '../store';
 
+/** The green block that starts the home and finish screens. It scrolls with the page, under the phone's own clock. */
+export function Cover({ above, title, below, children, dock }: { above: string; title: string; below?: string; children: ComponentChildren; dock?: ComponentChildren }) {
+  return (
+    <>
+      <div class="strip" />
+      <div class="page">
+        <div class="hero"><p>{above}</p><h1>{title}</h1>{below && <p>{below}</p>}</div>
+        {children}
+      </div>
+      {dock && <div id="dock">{dock}</div>}
+    </>
+  );
+}
+
 /** A screen other than the workout: a quiet line with Back, a title, blocks that scroll, and an optional dock. */
 export function Page({ title, back, right, dock, children, listRef }: { listRef?: Ref<HTMLDivElement>; title: string; back?: Screen; right?: ComponentChildren; dock?: ComponentChildren; children: ComponentChildren }) {
   return (
