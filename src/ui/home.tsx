@@ -3,11 +3,12 @@ import { useMemo, useState } from 'preact/hooks';
 import { cutToFit, itemSeconds, minutes, todaysTemplate } from '../core/plan';
 import type { Template, TemplateItem, Workout } from '../core/types';
 import { isFull } from '../core/workout';
-import { active, deleteWorkout, discardActive, go, startFrom, useStore } from '../store';
+import { active, deleteWorkout, discardActive, go, setSettings, startFrom, useStore } from '../store';
 import { ask } from './ask';
 import { Cover, sendToObsidian } from './common';
 import { day, lastDone, plural, summary, time } from './format';
 import { Stepper } from './num';
+import { Chev } from './workout';
 
 export function Home() {
   const s = useStore();
@@ -41,6 +42,7 @@ export function Home() {
   }
 
   const secs = (list: TemplateItem[]) => list.reduce((a, i) => a + itemSeconds(d, i), 0);
+  const listed = !!d.settings.homeOpen;
   const inItems = t ? t.items.filter((i) => !cut.includes(i.id)) : [];
   const warm = inItems.filter((i) => i.warmup);
   const lastOf = (tid: string) => d.workouts.reduce((m, x) => (x.status === 'done' && x.templateId === tid ? Math.max(m, x.startedAt) : m), 0);
@@ -70,8 +72,13 @@ export function Home() {
               value={limit} step={5} max={240} label="minutes" next={(k) => (!limit ? (k > 0 ? 45 : 0) : limit + k * 5 < 20 ? 0 : Math.min(240, limit + k * 5))}
               show={(n) => (n ? `${n} min` : 'None')} onChange={(n) => { setLimit(n); setKept([]); }} />
           </div>
-          {warm.length > 0 && <div class="unit"><div class="r"><span>Warm-Up</span><span class="t">{minutes(secs(warm))} min</span></div></div>}
-          {t.items.filter((i) => !i.warmup).map((i) => {
+          <h2 class="sec">
+            <button type="button" aria-expanded={listed} onClick={() => void setSettings({ homeOpen: !listed })}>
+              <span>In this workout</span>{cut.length > 0 && <small>{cut.length} cut to fit</small>}<Chev folded={!listed} />
+            </button>
+          </h2>
+          {listed && warm.length > 0 && <div class="unit"><div class="r"><span>Warm-Up</span><span class="t">{minutes(secs(warm))} min</span></div></div>}
+          {listed && t.items.filter((i) => !i.warmup).map((i) => {
             // A time limit suggests what to cut, right in the list; a tap keeps it, or cuts it again.
             const isCut = cut.includes(i.id);
             const mins = `${minutes(itemSeconds(d, i))} min`;
@@ -90,7 +97,7 @@ export function Home() {
       )}
       {others.length > 0 && (
         <>
-          <h2>Do another instead</h2>
+          <h2 class="sec">Do another instead</h2>
           {others.map((o) => {
             const at = lastOf(o.id);
             return (
@@ -105,13 +112,13 @@ export function Home() {
       )}
       {recent.length > 0 && (
         <>
-          <h2>Recent</h2>
+          <h2 class="sec">Recent</h2>
           <div class="unit">
             {recent.map((r) => <Recent key={r.id} w={r} open={open === r.id} toggle={() => setOpen(open === r.id ? '' : r.id)} />)}
           </div>
         </>
       )}
-      <Links />
+      <div class="ends"><Links /></div>
     </Cover>
   );
 }

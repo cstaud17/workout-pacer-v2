@@ -354,6 +354,9 @@ await shot(page, '19-home-after');
 // ---------- next time's arrow and note, the time after ----------
 await page.getByRole('button', { name: 'more minutes' }).tap();
 await page.locator('.hero', { hasText: 'about 4' }).waitFor();
+check(/\d+ cut to fit/.test(await text()), 'folded, home still says how many are cut');
+await page.getByRole('button', { name: /^In this workout/ }).tap();
+await page.locator('s').first().waitFor();
 check(await page.locator('.field input').inputValue() === '45 min' && await page.locator('s').count() > 0, 'a time limit starts at 45 min and suggests cuts in the list');
 const cutName = await page.locator('s').last().innerText();
 await page.locator('.r', { hasText: cutName }).tap();

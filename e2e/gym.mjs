@@ -315,6 +315,7 @@ async function templates() {
     await page.clock.runFor(500);
     return hint;
   };
+  await page.clock.runFor(200); // the editor is drawn before it can be dragged in, by a frame
   const h1 = await drag('One-arm row', 'Bike', 0.95);
   check(h1 === 'Joins the warm-up' && (await names()).slice(0, 5).join() === 'Warm-Up,Bike,One-arm row,Band walk,Exercises', `dragged into the warm-up (${(await names()).slice(0, 5).join(', ')})`);
   const h2 = await drag('Bike', 'Back squat', 0.95);
@@ -342,6 +343,18 @@ async function sheet() {
     // Session C has 13 exercises, 2 of them warm-ups.
     await page.locator('.r', { hasText: 'Session C' }).tap();
     check((await page.locator('.hero').innerText()).includes('13 exercises'), `${phoneName}: picked Session C`);
+    const fold = page.getByRole('button', { name: /^In this workout/ });
+    check(await page.locator('.unit > div.r').count() === 0, 'home starts with the exercises folded away');
+    if (small) await shot(page, 's00-home-folded');
+    await fold.tap();
+    await page.locator('.unit > div.r').first().waitFor();
+    if (small) await shot(page, 's00-home-open');
+    await page.waitForTimeout(150);
+    await page.reload();
+    await page.locator('.unit > div.r').first().waitFor();
+    check(await fold.getAttribute('aria-expanded') === 'true', 'and remembers when I open them');
+    await page.locator('.r', { hasText: 'Session C' }).tap();
+    await page.locator('.hero', { hasText: 'Session C' }).waitFor();
     const home = (await page.locator('.unit > div.r').allInnerTexts()).map((x) => x.replace(/\s+/g, ' '));
     check(home.length === 12 && /^Warm-Up \d+ min$/.test(home[0]) && home.every((x) => /^[\w -]+ \d+ min$/.test(x)), `home lists exercises with minutes only (${home.slice(0, 3).join(', ')}…)`);
     await dock.getByRole('button', { name: /^Start/ }).tap();

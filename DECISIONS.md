@@ -27,6 +27,8 @@ The design message comes first, then `workout-sheet-mockup.html` for look and la
 **Home and finish**
 
 - **The green block starts below the phone's status bar**, not behind it, because iOS writes the clock there in dark text.
+- **The home screen's exercises start folded** under "In this workout" (asked for after the redesign). It remembers whether I left them open. Folded, it still says how many a time limit cuts.
+- **Home's sections each start with a heavy green line and a large heading**, stronger than the mockup's small grey labels.
 - **Warm-ups are one "Warm-Up" row on the home screen**, with their minutes together.
 - **A time limit marks its cuts in that same list.** "+" starts at 45 minutes, and going below 20 turns it off, as in the mockup. Any number can be typed.
 - **The finish screen lists no sets**, as in the mockup: only the arrows, and the note if I wrote one. Warm-ups are left out unless they were given an arrow or note.

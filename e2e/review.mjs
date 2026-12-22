@@ -50,6 +50,9 @@ await page.getByText('Brought in').waitFor();
 await b('‹ Back').tap();
 if (part === 'sheet') {
 await shot('01-home');
+await page.getByRole('button', { name: /^In this workout/ }).tap();
+await page.locator('.unit > div.r').first().waitFor();
+await shot('01b-home-open');
 await page.getByRole('button', { name: 'more minutes' }).tap();
 await page.locator('.hero', { hasText: 'about 4' }).waitFor();
 await page.locator('.page').evaluate((l) => (l.scrollTop = 330));

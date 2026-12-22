@@ -109,7 +109,7 @@ After an exercise's last set, the dock offers an optional up or down arrow, and 
 
 ## Before and after
 
-- **Before:** opening the app shows today's workout, already chosen from my rotation, and its exercises with their minutes only. One tap starts it. I can pick another, or set a time limit and have it suggest what to cut.
+- **Before:** opening the app shows today's workout, already chosen from my rotation, and its exercises with their minutes only, folded away until I open them. One tap starts it. I can pick another, or set a time limit and have it suggest what to cut.
 - **After:** a short summary, optional notes, energy (1-5) and pain, then one tap to save to Obsidian. After every three workouts, the finish screen reminds me to make a backup.
 - **Templates:** simple to build and reorder. They don't need to be fancy.
 

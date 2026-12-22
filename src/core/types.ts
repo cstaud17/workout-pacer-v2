@@ -175,6 +175,8 @@ export interface Settings {
   /** Template ids in rotation order, and the next one's place. */
   rotation: string[];
   rotationNext: number;
+  /** The home screen lists the workout's exercises, rather than folding them away. */
+  homeOpen?: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
