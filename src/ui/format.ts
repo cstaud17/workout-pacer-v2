@@ -1,4 +1,4 @@
-import type { Exercise, Field, Values } from '../core/types';
+import { FIELDS, type Exercise, type Field, type Values } from '../core/types';
 
 export const LABEL: Record<Field, string> = { w: 'Weight', r: 'Reps', t: 'Seconds', d: 'Yards' };
 export const UNIT: Record<Field, string> = { w: 'lb', r: 'reps', t: 'sec', d: 'yd' };
@@ -10,39 +10,49 @@ export function clk(sec: number): string {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
-/** 45 sec, 1:30 min, Off */
-export function secText(sec: number, off = 'Off'): string {
-  if (!sec) return off;
-  return sec < 60 ? `${sec} sec` : clk(sec);
-}
+/** A setting in time: 0:10, 1:30, or None. */
+export const clkOr = (sec: number, none = 'None') => (sec ? clk(sec) : none);
 
 const num = (n: number | undefined) => (n === undefined ? '–' : String(Math.round(n * 10) / 10));
 
-function one(f: Field, v: number | undefined, right: number | undefined): string {
-  const u = f === 't' ? ' sec' : f === 'd' ? ' yd' : '';
-  if (right !== undefined && right !== v) return `L${num(v)} / R${num(right)}${u}`;
-  return num(v) + u;
+/** Several amounts of one kind, the unit once at the end: 15, 12 reps; 45, 40 sec; 1:00, 0:45; 40, L40 / R30 yd. */
+function amounts(f: Field, list: { v?: number; right?: number }[], unit: boolean): string {
+  const minutes = f === 't' && list.some((a) => Math.max(a.v ?? 0, a.right ?? 0) >= 60);
+  const n = (x: number | undefined) => (minutes && x !== undefined ? clk(x) : num(x));
+  const text = list.map((a) => (a.right !== undefined && a.right !== a.v ? `L${n(a.v)} / R${n(a.right)}` : n(a.v))).join(', ');
+  const one = list.length === 1 && list[0]!.v === 1 && list[0]!.right === undefined;
+  const u = f === 't' ? (minutes ? '' : ' sec') : f === 'd' ? ' yd' : unit ? (one ? ' rep' : ' reps') : '';
+  return text + u;
 }
+const pick = (f: Field, s: Values) => ({ v: s[f], right: f === 'w' ? undefined : s.right?.[f] });
 
-/** A set in words: 50 × 9, 45 sec, 50 × 40 yd, 40 × L10 / R8. */
+/** A set in words: 50 × 9, 15 reps, 45 sec, 1:00, 50 × 40 yd, 40 × L10 / R8. */
 export function valueText(x: Pick<Exercise, 'fields'>, v: Values): string {
-  const rest = x.fields.filter((f) => f !== 'w').map((f) => one(f, v[f], v.right?.[f as 'r']));
-  const w = x.fields.includes('w') ? v.w ?? 0 : undefined;
-  if (w === undefined) return rest.join(' ');
-  if (!rest.length) return `${num(w)} lb`;
-  return w ? `${num(w)} × ${rest.join(' ')}` : rest.join(' ');
+  const weight = x.fields.includes('w') ? v.w ?? 0 : 0;
+  const rest = x.fields.filter((f) => f !== 'w').map((f) => amounts(f, [pick(f, v)], !weight)).join(', ');
+  if (!rest) return `${num(weight)} lb`;
+  return weight ? `${num(weight)} × ${rest}` : rest;
 }
 
-/** Several sets: 185 × 5, 5, 4 when the weight stayed the same. */
-export function summary(x: Pick<Exercise, 'fields'>, sets: Values[]): string {
+/**
+ * Several sets, always saying what was tracked: 185 × 5, 5, 4 reps; 6 reps; 1:00 each side; 50 × 40, 40 yd.
+ * It goes by what the sets hold, not by what the exercise tracks today, so changing that never garbles old sets.
+ */
+export function summary(x: Pick<Exercise, 'fields' | 'sides'>, sets: Values[]): string {
   if (!sets.length) return '';
-  const f = x.fields.filter((k) => k !== 'w');
-  if (x.fields.includes('w') && f.length === 1 && sets.every((s) => (s.w ?? 0) === (sets[0]!.w ?? 0)) && (sets[0]!.w ?? 0) > 0) {
-    const k = f[0]!;
-    const u = k === 't' ? ' sec' : k === 'd' ? ' yd' : '';
-    return `${num(sets[0]!.w)} × ${sets.map((s) => one(k, s[k], s.right?.[k as 'r']).replace(u, '')).join(', ')}${u}`;
+  const held = FIELDS.filter((f) => sets.some((s) => s[f] !== undefined));
+  const others = held.filter((f) => f !== 'w');
+  const side = x.sides && others.length && !sets.some((s) => s.right) ? ' each side' : '';
+  const weight = sets[0]!.w ?? 0;
+  if (others.length === 1 && sets.every((s) => (s.w ?? 0) === weight)) {
+    const f = others[0]!;
+    return (weight ? `${num(weight)} × ` : '') + amounts(f, sets.map((s) => pick(f, s)), true) + side;
   }
-  return sets.map((s) => valueText(x, s)).join(', ');
+  if (!others.length) return `${sets.map((s) => num(s.w)).join(', ')} lb`;
+  return sets.map((s) => {
+    const rest = others.map((f) => amounts(f, [pick(f, s)], true)).join(', ');
+    return s.w ? `${num(s.w)} × ${rest}` : rest;
+  }).join('; ') + side;
 }
 
 export const time = (ms: number) => new Date(ms).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });

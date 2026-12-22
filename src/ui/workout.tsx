@@ -1,15 +1,18 @@
-// The workout screen: the quiet line, the clock block, the list of exercise blocks, the dock.
+// The workout screen: the quiet line, the timer bar, the checklist of exercises, the dock.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { minutes, newExercise, paceSuggestion } from '../core/plan';
 import type { Entry, Exercise, Field, Values, Workout } from '../core/types';
 import {
   addEntry, adjust, blocksOf, current, done, entrySecondsLeft, exerciseSeconds, fixSet, go as goTo, isFull, lastKey, mates, move, nudge,
-  pair, removeEntry, restNow, secondsLeft, setGroupRest, setNext, setPlanned, setSkipped, sideAt, skip, split, start, stillGoing, swap, workLen, type Ctx,
+  pair, prefill, removeEntry, restNow, secondsLeft, setGroupRest, setNext, setPlanned, setSkipped, setWarmup, sideAt, skip, split, start, stillGoing, swap,
+  SWITCH_SEC, undoLog, workLen, type Ctx, type Undo,
 } from '../core/workout';
-import { act, ctx as getCtx, go, id, lastFor, onEvents, putExercise, tick, useStore } from '../store';
+import { act, active, ctx as getCtx, discardActive, go, id, lastFor, onEvents, putExercise, tick, useStore } from '../store';
+import { ask } from './ask';
 import { beep, unlockSound, useWakeLock, type WakeStatus } from './device';
 import { dragList } from './drag';
-import { clk, LABEL, secText, STEP, summary, time, UNIT, valueText } from './format';
+import { clk, clkOr, LABEL, plural, STEP, summary, time, UNIT, valueText } from './format';
+import { HoldButton } from './hold';
 import { Stepper } from './num';
 
 const CK = (
@@ -17,12 +20,6 @@ const CK = (
     <path d="M5 12.5l4.6 4.6L19 7.4" />
   </svg>
 );
-const Grip = ({ ids, label }: { ids: string[]; label: string }) => (
-  <button type="button" class="grip" data-grip={ids.join(',')} aria-label={`Drag ${label}`}>
-    <i /><i /><i />
-  </button>
-);
-
 function useNow(ms = 250) {
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
@@ -36,6 +33,13 @@ interface Fix { entry: string; index: number; vals: Values }
 
 /** Ignores taps on a dock button that appeared less than this long ago, so a double tap doesn't log twice. */
 const GUARD_MS = 700;
+/** How long a logged set shows on the button and its row before the screen moves on. */
+const LOGGED_MS = 900;
+/** How long Undo stays after a set is logged. */
+const UNDO_MS = 6000;
+
+/** A set just logged: the workout as it looked with that set in place, shown until the screen moves on. */
+interface Logged { w: Workout; entry: string; index: number }
 
 export function WorkoutScreen() {
   const s = useStore();
@@ -44,23 +48,27 @@ export function WorkoutScreen() {
   const wake = useWakeLock(!!w);
 
   useEffect(() => {
-    const t = setInterval(tick, 250);
+    // The timer bar catches the end of a clock on the second; this is only the safety net.
+    const t = setInterval(tick, 1000);
+    // Sound needs a finished tap, which a press and hold is not until the finger lifts.
+    document.addEventListener('pointerup', unlockSound);
     const vis = () => document.visibilityState === 'visible' && tick();
     document.addEventListener('visibilitychange', vis);
     window.addEventListener('pageshow', vis);
     const off = onEvents((ev) => {
       if (document.visibilityState !== 'visible') return;
       const last = ev.at(-1);
-      if (last === 'rest-over' || last === 'assumed') {
-        if (getStateSound()) void beep('end');
+      if (last) {
+        if (getStateSound()) void beep(last === 'go' ? 'go' : 'end');
         document.body.classList.remove('flash');
         void document.body.offsetWidth;
         document.body.classList.add('flash');
         setTimeout(() => document.body.classList.remove('flash'), 2600);
-      } else if (last === 'go' && getStateSound()) void beep('go');
+      }
     });
     return () => {
       clearInterval(t);
+      document.removeEventListener('pointerup', unlockSound);
       document.removeEventListener('visibilitychange', vis);
       window.removeEventListener('pageshow', vis);
       off();
@@ -90,11 +98,35 @@ function Running({ w, ctx, wake }: { w: Workout; ctx: Ctx; wake: WakeStatus }) {
   latest.current = w;
   const dock = useRef({ key: '', at: 0 });
 
-  const dark = r.phase === 'rest';
+  const [logged, setLogged] = useState<Logged | null>(null);
+  const [undo, setUndo] = useState<(Undo & { text: string }) | null>(null);
+  const [armed, setArmed] = useState('');
+  useEffect(() => {
+    if (!logged) return;
+    const t = setTimeout(() => setLogged(null), LOGGED_MS);
+    return () => clearTimeout(t);
+  }, [logged]);
+  useEffect(() => {
+    if (!undo) return;
+    const t = setTimeout(() => setUndo(null), UNDO_MS);
+    return () => clearTimeout(t);
+  }, [undo]);
+  useEffect(() => {
+    if (!armed) return;
+    const t = setTimeout(() => setArmed(''), 3000);
+    return () => clearTimeout(t);
+  }, [armed]);
+
+  // The list shows `v`: the workout, except just after a set was logged, when it holds still to show it.
+  const v = logged?.w ?? w;
+  const vr = v.run;
+
+  // While resting, the open card shrinks so the rest of the workout stays in view.
+  const resting = r.phase === 'rest' && !logged;
   useLayoutEffect(() => {
-    document.body.classList.toggle('dark', dark);
-    return () => document.body.classList.remove('dark');
-  }, [dark]);
+    document.body.classList.toggle('resting', resting);
+    return () => document.body.classList.remove('resting');
+  }, [resting]);
 
   // A new current exercise closes the Cues and Edit of the last one.
   const prevCur = useRef(r.cur);
@@ -105,24 +137,25 @@ function Running({ w, ctx, wake }: { w: Workout; ctx: Ctx; wake: WakeStatus }) {
   }
   if (fix && !w.entries.some((x) => x.id === fix.entry)) setFix(null);
 
-  // Drag to reorder or pair.
+  // Press and hold a row to reorder, pair, or move it in or out of the warm-up.
   useEffect(() => {
     if (!list.current) return;
-    return dragList(
-      list.current,
-      (ids) => ids.map((i) => latest.current.entries.find((x) => x.id === i)?.name ?? '').join(' + '),
-      (ids, to) => act((w) => ('pair' in to ? pair(w, ids[0]!, to.pair) : move(w, ids, to.target, to.after))),
-    );
-  }, [!!list.current]);
+    const find = (i: string) => latest.current.entries.find((x) => x.id === i);
+    return dragList(list.current, {
+      names: (ids) => ids.map((i) => find(i)?.name ?? '').join(' + '),
+      hint: (ids, to) => dropHint(find(ids[0]!), find('pair' in to ? to.pair : to.target), 'pair' in to),
+      drop: (ids, to) => act((w) => ('pair' in to ? pair(w, ids[0]!, to.pair) : move(w, ids, to.target, to.after))),
+    });
+  }, []);
 
   // Keep the current block in view when it changes; during rest, bring it near the top.
-  const showKey = `${r.cur}|${r.phase === 'rest'}|${r.small}|${open}`;
+  const showKey = `${vr.cur}|${resting}|${vr.small}|${open}`;
   useLayoutEffect(() => {
     const l = list.current;
     const n = l?.querySelector<HTMLElement>('.has');
     if (!l || !n || document.body.classList.contains('typing')) return;
     const a = n.getBoundingClientRect(), b = l.getBoundingClientRect();
-    if (r.phase === 'rest') l.scrollTop += a.top - b.top - 8;
+    if (resting) l.scrollTop += a.top - b.top - 48;
     else if (a.bottom > b.bottom - 12 || a.top < b.top) l.scrollTop += Math.min(a.top - b.top - 8, a.bottom - b.bottom + 20);
   }, [showKey]);
 
@@ -134,6 +167,32 @@ function Running({ w, ctx, wake }: { w: Workout; ctx: Ctx; wake: WakeStatus }) {
     unlockSound();
     if (Date.now() - dock.current.at < GUARD_MS) return;
     fn();
+  };
+
+  /** Done: logs the set, shows it on the button and its row, and offers Undo for a few seconds. */
+  const logSet = () => {
+    const before = active();
+    const cur = before && current(before);
+    if (!before || !cur) return;
+    act((w, c, t) => done(w, c, t));
+    const set = active()?.entries.find((x) => x.id === cur.id)?.sets[cur.sets.length];
+    if (!set) return;
+    const shown = structuredClone(before);
+    const en = shown.entries.find((x) => x.id === cur.id)!;
+    en.sets.push(set);
+    setLogged({ w: shown, entry: cur.id, index: cur.sets.length });
+    setUndo({ entry: cur.id, at: set.at, run: structuredClone(before.run), text: `${cur.name} ${valueText(ctx.ex(cur.exerciseId), set)}` });
+  };
+  const undoSet = () => {
+    if (undo) act((w, c, t) => undoLog(w, c, undo, t));
+    setUndo(null);
+    setLogged(null);
+  };
+  /** Another exercise becomes current. While a set clock runs that would stop it, so it takes a second tap. */
+  const switchTo = (to: string) => {
+    if (to !== r.cur && (r.phase === 'work' || r.phase === 'ready') && armed !== to) return setArmed(to);
+    setArmed('');
+    act((w, c, t) => goTo(w, c, to, t));
   };
 
   const setDraft = (f: Field, v: number, right = false) =>
@@ -148,27 +207,27 @@ function Running({ w, ctx, wake }: { w: Workout; ctx: Ctx; wake: WakeStatus }) {
 
   const setRows = (en: Entry, xx: Exercise, isCur: boolean) => {
     const fields = xx.fields;
-    const last = w.last[lastKey(en.exerciseId, en.warmup)];
+    const last = v.last[lastKey(en.exerciseId, en.warmup)];
     const rows = [];
     for (let i = 0; i < en.planned; i++) {
       const set = en.sets[i];
       if (fix && fix.entry === en.id && fix.index === i) {
-        rows.push(<EditRows key={`f${i}`} label={`Set ${i + 1}`} x={xx} v={fix.vals} cls="fx" onChange={(f, v, rt) => setFix({ ...fix, vals: withValue(fix.vals, f, v, rt) })} onSides={() => setFix({ ...fix, vals: toggleSides(xx, fix.vals) })} />);
+        rows.push(<EditRows key={`f${i}`} label={`Set ${i + 1}`} x={xx} v={fix.vals} cls="fx" onChange={(f, n, rt) => setFix({ ...fix, vals: withValue(fix.vals, f, n, rt) })} onSides={() => setFix({ ...fix, vals: toggleSides(xx, fix.vals) })} />);
       } else if (set) {
         rows.push(
-          <button type="button" key={`d${i}`} class="set ok" aria-label={`Fix set ${i + 1}`} onClick={tap(() => setFix(fix?.entry === en.id && fix.index === i ? null : { entry: en.id, index: i, vals: structuredClone({ w: set.w, r: set.r, t: set.t, d: set.d, ...(set.right && { right: set.right }) }) }))}>
+          <button type="button" key={`d${i}`} class={`set ok${logged?.entry === en.id && logged.index === i ? ' just' : ''}`} aria-label={`Fix set ${i + 1}`} onClick={tap(() => setFix(fix?.entry === en.id && fix.index === i ? null : { entry: en.id, index: i, vals: structuredClone({ w: set.w, r: set.r, t: set.t, d: set.d, ...(set.right && { right: set.right }) }) }))}>
             <span class={set.assumed ? 'as' : ''}>Set {i + 1}{set.assumed && <small style="display:block;font-size:13px">by clock</small>}</span>
             {fields.map((f) => <span key={f}>{cell(f, set)}</span>)}
           </button>,
         );
-      } else if (isCur && i === en.sets.length && !fix) {
-        rows.push(<EditRows key="on" label={`Set ${i + 1}`} x={xx} v={r.draft} cls="" onChange={setDraft} onSides={() => act((w) => (w.run.draft = toggleSides(xx, w.run.draft)))} />);
+      } else if (isCur && i === en.sets.length && !fix && !logged) {
+        rows.push(<EditRows key="on" label={`Set ${i + 1}`} x={xx} v={vr.draft} cls="" onChange={setDraft} onSides={() => act((w) => (w.run.draft = toggleSides(xx, w.run.draft)))} />);
       } else {
-        const from = last?.sets.length ? last.sets[Math.min(i, last.sets.length - 1)]! : r.draft;
+        const from = last?.sets.length ? last.sets[Math.min(i, last.sets.length - 1)]! : vr.draft;
         rows.push(
           <div key={`t${i}`} class="set todo">
             <span>Set {i + 1}</span>
-            {fields.map((f) => <span key={f}>{f === 'w' && isCur ? fmt(r.draft.w) : cell(f, from)}</span>)}
+            {fields.map((f) => <span key={f}>{f === 'w' && isCur ? fmt(vr.draft.w) : cell(f, from)}</span>)}
           </div>,
         );
       }
@@ -182,9 +241,9 @@ function Running({ w, ctx, wake }: { w: Workout; ctx: Ctx; wake: WakeStatus }) {
   };
 
   const body = (en: Entry, xx: Exercise) => {
-    const last = w.last[lastKey(en.exerciseId, en.warmup)];
-    const i = w.entries.indexOf(en);
-    const after = w.entries[i + 1];
+    const last = v.last[lastKey(en.exerciseId, en.warmup)];
+    const i = v.entries.indexOf(en);
+    const after = v.entries[i + 1];
     return (
       <>
         {setRows(en, xx, true)}
@@ -203,7 +262,7 @@ function Running({ w, ctx, wake }: { w: Workout; ctx: Ctx; wake: WakeStatus }) {
             <button type="button" onClick={tap(() => setOpen(open === 'cue' ? '' : 'cue'))}>{open === 'cue' ? 'Hide cues' : 'Cues'}</button>
             <button type="button" onClick={tap(() => setOpen(open === 'ed' ? '' : 'ed'))}>{open === 'ed' ? 'Close' : 'Edit'}</button>
           </div>
-          {open === 'ed' && <EditPanel w={w} en={en} x={xx} ctx={ctx} after={after} />}
+          {open === 'ed' && <EditPanel w={w} en={en} x={xx} ctx={ctx} after={after && !!after.warmup === !!en.warmup ? after : undefined} />}
         </div>
       </>
     );
@@ -211,25 +270,29 @@ function Running({ w, ctx, wake }: { w: Workout; ctx: Ctx; wake: WakeStatus }) {
 
   const one = (en: Entry) => {
     const xx = ctx.ex(en.exerciseId);
-    const now = en.id === r.cur;
-    const full = isFull(en);
-    const small = now && r.small;
-    const sub = small
-      ? <small>Set {en.sets.length + 1} of {en.planned}: {valueText(xx, r.draft)}{xx.sides ? ' each side' : ''}</small>
-      : full && peek === en.id ? <small>{en.skipped ? 'Skipped' : summaryOf(en)}</small>
-      : xx.sides && !full ? <small>Each side</small> : null;
+    const now = en.id === vr.cur;
+    const just = logged?.entry === en.id;
+    const full = isFull(en) && !just;
+    const small = now && vr.small;
+    const side = xx.sides ? ' each side' : '';
+    const known = en.sets.length > 0 || !!v.last[lastKey(en.exerciseId, en.warmup)]?.sets.length;
+    const sub = armed === en.id ? <small class="arm">A timer is running. Tap again to switch.</small>
+      : small ? <small>{just ? `Set ${en.sets.length} logged` : `Set ${en.sets.length + 1} of ${en.planned}: ${valueText(xx, vr.draft)}${side}`}</small>
+      : full ? peek === en.id && <small>{en.skipped ? 'Skipped' : summaryOf(en)}</small>
+      : !now ? <small>{plural(en.planned, 'set')}{known ? ` ·\u2009 ${valueText(xx, prefill(v, ctx, en))}` : ''}{side}</small>
+      : xx.sides && <small>Each side</small>;
     return (
       <div key={en.id} class={`ex${now ? ' now' : ''}${full ? ' fin1' : ''}`} data-ex={en.id}>
-        <div class="row">
-          <button type="button" class="nm" onClick={tap(() => (full ? setPeek(peek === en.id ? '' : en.id) : act((w, c, t) => goTo(w, c, en.id, t))))}>
+        <div class="row" data-grip={full ? undefined : en.id}>
+          <button type="button" class="nm" onClick={tap(() => (full ? setPeek(peek === en.id ? '' : en.id) : switchTo(en.id)))}>
             {now && !full && (
               <svg class={`chev${small ? ' up' : ''}`} viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9l7 7 7-7" /></svg>
             )}
             {en.name}
             {sub}
           </button>
-          {!full && <span class="t">{!now && en.sets.length ? `${en.sets.length} of ${en.planned} done` : `${minutes(entrySecondsLeft(w, ctx, en))} min`}</span>}
-          {full ? (en.skipped ? <span class="skp">Skipped</span> : CK) : <Grip ids={[en.id]} label={en.name} />}
+          {!full && <span class="t">{!now && en.sets.length ? `${en.sets.length} of ${en.planned} done` : `${minutes(entrySecondsLeft(v, ctx, en))} min`}</span>}
+          {full && (en.skipped ? <span class="skp">Skipped</span> : CK)}
         </div>
         {now && !small && !full && body(en, xx)}
         {full && peek === en.id && peeked(en, xx)}
@@ -241,12 +304,12 @@ function Running({ w, ctx, wake }: { w: Workout; ctx: Ctx; wake: WakeStatus }) {
     <>
       {setRows(en, xx, false)}
       {en.skipped && (
-        <div class="acts" style="padding:0 14px">
+        <div class="acts in">
           <button type="button" onClick={tap(() => act((w, c, t) => setSkipped(w, c, en.id, false, t)))}>Bring it back</button>
         </div>
       )}
       {!en.skipped && (
-        <div class="acts" style="padding:0 14px">
+        <div class="acts in">
           <button type="button" onClick={tap(() => act((w, c, t) => setPlanned(w, c, en.id, en.planned + 1, t)))}>Add a set</button>
         </div>
       )}
@@ -254,11 +317,12 @@ function Running({ w, ctx, wake }: { w: Workout; ctx: Ctx; wake: WakeStatus }) {
   );
 
   // ---------- the list ----------
-  const warm = w.entries.filter((x) => x.warmup);
-  const warmFolded = warm.length > 0 && warm.every(isFull) && !warm.some((x) => x.id === r.cur);
+  const warm = v.entries.filter((x) => x.warmup);
+  const warmFolded = warm.length > 0 && warm.every(isFull) && !warm.some((x) => x.id === vr.cur);
   const units = [];
   let foldShown = false;
-  for (const b of blocksOf(w)) {
+  let label = '';
+  for (const b of blocksOf(v)) {
     const key = b.map((x) => x.id).join(',');
     if (warmFolded && b.every((x) => x.warmup)) {
       if (!foldShown) {
@@ -276,21 +340,26 @@ function Running({ w, ctx, wake }: { w: Workout; ctx: Ctx; wake: WakeStatus }) {
       }
       if (!wu) continue;
     }
+    // The two groups are named while the warm-up is still open, so it's clear where a drag lands.
+    if (warm.length > 0 && !warmFolded) {
+      const l = b[0]!.warmup ? 'Warm-up' : 'Exercises';
+      if (l !== label) units.push(<h2 key={l}>{l}</h2>);
+      label = l;
+    }
     if (b.length > 1) {
-      const allDone = b.every(isFull);
+      const allDone = b.every(isFull) && !b.some((x) => x.id === logged?.entry);
       const g = b[0]!.group!;
-      const gr = w.groupRest[g] ?? 0;
+      const gr = v.groupRest[g] ?? 0;
       units.push(
-        <div key={key} class={`unit sup${b.some((x) => x.id === r.cur) ? ' has' : ''}`} data-unit={allDone ? undefined : key} data-pairable="no">
-          <div class="bar">
+        <div key={key} class={`unit sup${b.some((x) => x.id === vr.cur) ? ' has' : ''}`} data-unit={allDone ? undefined : key}>
+          <div class="bar" data-grip={allDone ? undefined : key}>
             <span>Superset</span>
             {!allDone && (
               <>
                 <button type="button" onClick={tap(() => act((w) => setGroupRest(w, g, ({ 0: 30, 30: 60, 60: 90 } as Record<number, number>)[gr] ?? 0)))}>
-                  {gr ? `Rest between: ${gr} sec` : 'No rest between'}
+                  {gr ? `Rest between: ${clk(gr)}` : 'No rest between'}
                 </button>
                 <button type="button" onClick={tap(() => act((w) => split(w, g)))}>Split</button>
-                <Grip ids={b.map((x) => x.id)} label="superset" />
               </>
             )}
           </div>
@@ -300,7 +369,7 @@ function Running({ w, ctx, wake }: { w: Workout; ctx: Ctx; wake: WakeStatus }) {
     } else {
       const en = b[0]!;
       const full = isFull(en);
-      if (full && en.id !== r.cur) {
+      if (full && en.id !== vr.cur) {
         const xx = ctx.ex(en.exerciseId);
         units.push(
           <div key={key} class="unit fin" data-ex={en.id}>
@@ -311,11 +380,11 @@ function Running({ w, ctx, wake }: { w: Workout; ctx: Ctx; wake: WakeStatus }) {
               </button>
               {en.skipped ? <span class="skp">Skipped</span> : CK}
             </div>
-            {peek === en.id && <div style="background:var(--card)">{peeked(en, xx)}</div>}
+            {peek === en.id && peeked(en, xx)}
           </div>,
         );
       } else {
-        units.push(<div key={key} class={`unit${en.id === r.cur ? ' has' : ''}`} data-unit={key}>{one(en)}</div>);
+        units.push(<div key={key} class={`unit${en.id === vr.cur ? ' has' : ''}`} data-unit={key}>{one(en)}</div>);
       }
     }
   }
@@ -327,13 +396,19 @@ function Running({ w, ctx, wake }: { w: Workout; ctx: Ctx; wake: WakeStatus }) {
   const len = x ? workLen(x, r.draft) : 0;
   // Mid-round: an earlier member of the superset is a set ahead, so the round isn't over yet.
   const midRound = !!e?.group && r.phase === 'set' && mates(w, e).some((m) => w.entries.indexOf(m) < w.entries.indexOf(e) && m.sets.length > e.sets.length);
-  const dockKey = `${r.phase}|${r.cur}|${fix ? 'fix' : ''}|${len > 0}`;
+  const dockKey = `${r.phase}|${r.cur}|${fix ? 'fix' : ''}|${len > 0}|${!!logged}`;
   if (dock.current.key !== dockKey) dock.current = { key: dockKey, at: Date.now() };
   const lab = e ? `Set ${e.sets.length + 1} of ${e.planned}` : '';
 
   const strips = (
     <>
-      {nextFor && r.phase !== 'end' && (
+      {undo && (
+        <div class="nt">
+          <span>{undo.text}</span>
+          <div><button type="button" class="sg" onClick={undoSet}>Undo</button></div>
+        </div>
+      )}
+      {!logged && nextFor && r.phase !== 'end' && (
         <NextStrip en={nextFor} open={noteOpen} setOpen={setNoteOpen} />
       )}
       {assumed && r.phase === 'rest' && (
@@ -342,7 +417,7 @@ function Running({ w, ctx, wake }: { w: Workout; ctx: Ctx; wake: WakeStatus }) {
           <div><button type="button" class="sg" onClick={tap(() => act((w, c, t) => stillGoing(w, c, t)))}>Still going</button></div>
         </div>
       )}
-      {midRound && (
+      {!logged && midRound && (
         <div class="nt">
           <span>Superset</span>
           <div><button type="button" class="sg" onClick={tap(() => act((w, c, t) => restNow(w, c, t)))}>Rest now</button></div>
@@ -351,8 +426,12 @@ function Running({ w, ctx, wake }: { w: Workout; ctx: Ctx; wake: WakeStatus }) {
     </>
   );
 
+  // Keyed by what it would do, so a press held while the screen changes never carries over to a new button.
+  const act1 = `${dockKey}|${e?.sets.length ?? 0}`;
   let dockBody;
-  if (fix && fixEntry) {
+  if (logged) {
+    dockBody = <div class="done logged" role="status">{CK}Set {logged.index + 1} logged</div>;
+  } else if (fix && fixEntry) {
     dockBody = (
       <div class="two">
         <button type="button" class="done" onClick={guarded(() => { act((w) => fixSet(w, fix.entry, fix.index, fix.vals)); setFix(null); })}>Save set {fix.index + 1}<span>{fixEntry.name}</span></button>
@@ -360,32 +439,38 @@ function Running({ w, ctx, wake }: { w: Workout; ctx: Ctx; wake: WakeStatus }) {
       </div>
     );
   } else if (r.phase === 'end' || !e) {
-    dockBody = <button type="button" class="done" onClick={tap(() => go({ name: 'finish' }))}>Finish<span>Save to Obsidian</span></button>;
+    dockBody = <HoldButton key={act1} class="done" sub="All sets done" hint="Hold to finish" onHold={() => go({ name: 'finish' })}>Finish</HoldButton>;
   } else if (r.phase === 'rest' || r.phase === 'ready') {
     dockBody = (
       <div class="ctl">
-        <button type="button" onClick={tap(() => act((w, _c, t) => adjust(w, -15, t)))}>−15</button>
-        <button type="button" onClick={tap(() => act((w, c, t) => skip(w, c, t)))}>Skip</button>
-        <button type="button" onClick={tap(() => act((w, _c, t) => adjust(w, 15, t)))}>+15</button>
+        <button type="button" onClick={guarded(() => act((w, _c, t) => adjust(w, -15, t)))}>−15</button>
+        <HoldButton key={act1} hint="Hold" onHold={() => act((w, c, t) => skip(w, c, t))}>Skip</HoldButton>
+        <button type="button" onClick={guarded(() => act((w, _c, t) => adjust(w, 15, t)))}>+15</button>
       </div>
     );
   } else if (r.phase === 'work' || !len) {
-    dockBody = <button type="button" class="done" onClick={guarded(() => act((w, c, t) => done(w, c, t)))}>Done<span>{lab}</span></button>;
+    dockBody = <HoldButton key={act1} class="done" sub={lab} hint="Hold to log" onHold={logSet}>Done</HoldButton>;
   } else {
-    dockBody = (
-      <div class="two">
-        <button type="button" class="done" onClick={guarded(() => act((w, c, t) => start(w, c, t)))}>Start<span>{lab}</span></button>
-        {!x!.fields.includes('t') && <button type="button" class="alt" onClick={guarded(() => act((w, c, t) => done(w, c, t)))}>Done</button>}
-      </div>
-    );
+    dockBody = <HoldButton key={act1} class="done" sub={lab} hint="Hold to start" onHold={() => act((w, c, t) => start(w, c, t))}>Start</HoldButton>;
   }
+
+  const discard = () => {
+    const n = w.entries.reduce((t, x) => t + x.sets.length, 0);
+    ask({
+      title: 'Discard this workout?',
+      text: [n ? `${plural(n, 'logged set')} will be gone for good. Nothing is saved or sent to Obsidian.` : 'Nothing is saved or sent to Obsidian.'],
+      yes: 'Discard workout',
+      no: 'Keep going',
+      onYes: discardActive,
+    });
+  };
 
   const exercises = s.data.exercises.filter((x) => !x.archived).sort((a, b) => a.name.localeCompare(b.name));
   return (
     <>
       <Header w={w} ctx={ctx} wake={wake} />
       <TopClock w={w} ctx={ctx} />
-      <div id="list" ref={list}>
+      <div id="list" ref={list} class={logged ? 'still' : undefined}>
         {units}
         <div class="unit add">
           <select
@@ -413,6 +498,7 @@ function Running({ w, ctx, wake }: { w: Workout; ctx: Ctx; wake: WakeStatus }) {
         <div class="tail">
           <button type="button" class="lk" onClick={tap(() => go({ name: 'home' }))}>Home</button>
           {r.phase !== 'end' && <button type="button" class="lk" onClick={tap(() => go({ name: 'finish' }))}>Finish early</button>}
+          <button type="button" class="lk dg" onClick={discard}>Discard workout</button>
         </div>
       </div>
       <div id="dock">
@@ -424,6 +510,13 @@ function Running({ w, ctx, wake }: { w: Workout; ctx: Ctx; wake: WakeStatus }) {
 }
 
 // ---------- pieces ----------
+
+/** What a drop changes besides the order. */
+function dropHint(from: Entry | undefined, to: Entry | undefined, pairs: boolean): string {
+  if (!from || !to) return '';
+  const warm = !!from.warmup === !!to.warmup ? '' : to.warmup ? 'Joins the warm-up' : 'Leaves the warm-up';
+  return [pairs && `Superset with ${to.name}`, warm].filter(Boolean).join('. ');
+}
 
 const fmt = (n: number | undefined) => (n === undefined ? '–' : String(Math.round(n * 10) / 10));
 function cell(f: Field, v: Values): string {
@@ -471,7 +564,7 @@ function EditRows({ label, x, v, cls, onChange, onSides }: { label: string; x: E
         </div>
       )}
       {x.sides && other.length > 0 && (
-        <div class="acts" style="padding:0 14px;background:#fff">
+        <div class="acts in">
           <button type="button" onClick={onSides}>{differ ? 'Sides were the same' : 'Sides differed'}</button>
         </div>
       )}
@@ -521,7 +614,7 @@ function Header({ w, ctx, wake }: { w: Workout; ctx: Ctx; wake: WakeStatus }) {
         <span>Done at {time(now + left * 1000)}</span>
       </header>
       {why && (
-        <div class="err" style="margin:0 8px 7px">
+        <div class="err" >
           This phone won't keep the screen on for the app{wake === 'failed' ? ' (Low Power Mode can cause this)' : ''}. While you train, set Settings › Display &amp; Brightness › Auto-Lock to Never, or tap the screen during long rests.
         </div>
       )}
@@ -529,67 +622,137 @@ function Header({ w, ctx, wake }: { w: Workout; ctx: Ctx; wake: WakeStatus }) {
   );
 }
 
+/**
+ * Drains the bar from what is left now to empty at `endsAt`, as one animation the phone's compositor runs:
+ * smooth, with no script per frame. It is set again from the real time whenever it could have drifted
+ * (the screen was locked, the app was away), because `endsAt` is the truth, not the animation.
+ */
+function useDrain(endsAt: number | undefined, lenSec: number) {
+  const el = useRef<HTMLDivElement>(null);
+  const anim = useRef<Animation | undefined>(undefined);
+  const from = useRef(0);
+  const sync = () => {
+    anim.current?.cancel();
+    anim.current = undefined;
+    const left = endsAt === undefined ? 0 : endsAt - Date.now();
+    if (!el.current || left <= 0 || lenSec <= 0) return;
+    from.current = Math.min(1, left / (lenSec * 1000));
+    anim.current = el.current.animate([{ transform: `scaleX(${from.current})` }, { transform: 'scaleX(0)' }], { duration: left, easing: 'linear' });
+  };
+  useLayoutEffect(() => {
+    sync();
+    return () => anim.current?.cancel();
+  }, [endsAt, lenSec]);
+  // Once a second, with the numbers: off by more than a quarter second means it paused somewhere.
+  useLayoutEffect(() => {
+    if (endsAt === undefined || !anim.current) return;
+    const p = anim.current.effect?.getComputedTiming().progress ?? 1;
+    const shown = from.current * (1 - p) * lenSec;
+    if (Math.abs(shown - Math.max(0, (endsAt - Date.now()) / 1000)) > 0.25) sync();
+  });
+  return el;
+}
+
+/** Re-renders just as the shown second changes, and when the app comes back. Nothing runs in between. */
+function useSeconds(mark: number | undefined) {
+  const [, bump] = useState(0);
+  useEffect(() => {
+    if (mark === undefined) return;
+    let t: ReturnType<typeof setTimeout>;
+    const next = () => {
+      const part = (((mark - Date.now()) % 1000) + 1000) % 1000;
+      t = setTimeout(() => {
+        tick();
+        bump((n) => n + 1);
+        next();
+      }, (part || 1000) + 3);
+    };
+    const back = () => {
+      if (document.visibilityState !== 'visible') return;
+      clearTimeout(t);
+      tick();
+      bump((n) => n + 1);
+      next();
+    };
+    next();
+    document.addEventListener('visibilitychange', back);
+    window.addEventListener('pageshow', back);
+    return () => {
+      clearTimeout(t);
+      document.removeEventListener('visibilitychange', back);
+      window.removeEventListener('pageshow', back);
+    };
+  }, [mark]);
+}
+
+/** The timer bar: one layout for set time, get ready and rest. */
 function TopClock({ w, ctx }: { w: Workout; ctx: Ctx }) {
-  const now = useNow(200);
   const r = w.run;
   const e = current(w);
   const x = e && ctx.ex(e.exerciseId);
-  const warned = useRef(0);
-  const lastSide = useRef('');
-  let cls = '';
-  let fill = 0;
-  let inner = null;
-  if ((r.phase === 'rest' || r.phase === 'ready') && e && x) {
-    const left = ((r.endsAt ?? now) - now) / 1000;
-    fill = Math.max(0, Math.min(1, left / (r.len || 1)));
-    cls = `clock${left <= 10 ? ' soon' : ''}`;
-    if (r.phase === 'rest' && left <= 10 && left > 0 && warned.current !== r.endsAt) {
-      warned.current = r.endsAt ?? 0;
-      if (soundOn && left > 8) void beep('warn');
-    }
-    inner = (
-      <>
-        <div class="big" role="timer">{clk(left)}</div>
-        <div class="nx">
-          {r.phase === 'rest'
-            ? <>Next: {e.name}, set {e.sets.length + 1}{x.sides ? ', each side' : ''}<b>{valueText(x, r.draft)}</b></>
-            : <>Get into position<b>{e.name}</b></>}
-        </div>
-      </>
-    );
-  } else if (r.phase === 'work' && e && x) {
-    const elapsed = (now - r.since) / 1000;
-    const left = ((r.endsAt ?? now) - now) / 1000;
-    fill = Math.max(0, Math.min(1, left / (r.len || 1)));
-    cls = `wk${now - r.since < 1800 ? ' go' : ''}`;
-    let label = 'Time left';
-    let shown = clk(left);
-    if (left < 0) {
+  const running = r.phase === 'rest' || r.phase === 'ready' || r.phase === 'work' || r.phase === 'over';
+  useSeconds(running ? r.endsAt : undefined);
+  const now = Date.now();
+  const left = ((r.endsAt ?? now) - now) / 1000;
+  const what = e && x ? `${e.name} ${valueText(x, r.draft)}${x.sides ? ' each side' : ''}` : '';
+
+  let cls = 'work', label = '', detail = what, shown = '';
+  // The stretch the bar drains over: the whole clock, or the side being done.
+  let end = running && r.phase !== 'over' ? r.endsAt : undefined, len = r.len ?? 0;
+  let side = '';
+  if (e && x && (r.phase === 'rest' || r.phase === 'ready')) {
+    const soon = r.phase === 'rest' && left <= 10;
+    cls = `rest${soon ? ' soon' : ''}`;
+    label = r.phase === 'rest' ? 'Rest' : 'Get ready';
+    detail = r.phase === 'rest' ? `Next: ${what}` : e.name;
+    shown = clk(left);
+  } else if (e && x && r.phase === 'work') {
+    label = 'Set time';
+    shown = clk(left);
+    if (left <= 0) {
       label = 'Over time';
-      shown = `+${clk(-left)}`;
+      shown = `+${clk(Math.floor(-left))}`;
+      end = undefined;
     } else if (x.sides && r.credit === undefined) {
+      const elapsed = (now - r.since) / 1000;
       const sd = sideAt(x, r.draft, elapsed);
+      const one = (len - SWITCH_SEC) / 2;
+      const upTo = sd.side === 1 ? one : sd.side === 'switch' ? one + SWITCH_SEC : len;
+      side = `${r.since}|${sd.side}`;
       label = sd.side === 'switch' ? 'Switch sides' : `Side ${sd.side} of 2`;
       shown = clk(sd.left);
-      // A beep when it's time to switch, and when side 2 starts, so the phone can stay on the bench.
-      const key = `${r.since}|${sd.side}`;
-      if (lastSide.current !== key) {
-        if (lastSide.current.startsWith(`${r.since}|`) && soundOn) void beep(sd.side === 'switch' ? 'warn' : 'go');
-        lastSide.current = key;
-      }
+      end = r.since + upTo * 1000;
+      len = sd.side === 'switch' ? SWITCH_SEC : one;
     }
-    inner = <div class="sc"><small>{label}</small><b role="timer">{shown}</b></div>;
   } else if (r.phase === 'over') {
-    cls = 'over';
-    inner = <div class="sc"><small>Rest over</small><b>{clk((now - (r.endsAt ?? now)) / 1000)}</b></div>;
-  } else if (r.phase === 'set' && e && x) {
-    const len = workLen(x, r.draft);
-    if (len) inner = <div class="sc"><small>{x.sides ? 'Each side' : 'Set time'}</small><b>{clk(x.fields.includes('t') ? r.draft.t ?? 0 : x.setSec)}</b></div>;
+    cls = 'rest';
+    label = 'Rest over';
+    detail = what ? `Next: ${what}` : '';
+    shown = clk(Math.floor(Math.max(0, -left)));
+  } else if (r.phase === 'set' && e && x && workLen(x, r.draft)) {
+    label = 'Set time';
+    shown = clk(x.fields.includes('t') ? r.draft.t ?? 0 : x.setSec);
   }
+  const fill = useDrain(end, len);
+
+  // A quiet warning at 10 seconds.
+  const warned = useRef(0);
+  useEffect(() => {
+    if (r.phase !== 'rest' || left > 10 || warned.current === r.endsAt) return;
+    warned.current = r.endsAt ?? 0;
+    if (soundOn && left > 8) void beep('warn');
+  });
+  // A beep when it's time to switch, and when side 2 starts, so the phone can stay on the bench.
+  const lastSide = useRef('');
+  useEffect(() => {
+    if (side && lastSide.current.startsWith(`${r.since}|`) && soundOn) void beep(side.endsWith('switch') ? 'warn' : 'go');
+    lastSide.current = side;
+  }, [side]);
+
   return (
-    <div id="top" class={cls} style={inner ? undefined : 'display:none'}>
-      <div id="fill" style={{ transform: `scaleX(${fill})` }} />
-      <div id="clk" class="in">{inner}</div>
+    <div id="top" class={`${cls}${end === undefined ? ' full' : ''}`} style={shown ? undefined : 'display:none'}>
+      <div id="fill" ref={fill} />
+      <div class="sc"><span><b>{label}</b><small>{detail}</small></span><strong role="timer">{shown}</strong></div>
     </div>
   );
 }
@@ -618,9 +781,9 @@ function EditPanel({ w, en, x, ctx, after }: { w: Workout; en: Entry; x: Exercis
       {!x.fields.includes('t') && (
         <>
           <span>Time per {x.sides ? 'side' : 'set'}</span>
-          <Stepper value={x.setSec} step={5} max={900} label="set time" show={(n) => secText(n)} onChange={(n) => set({ setSec: n })} />
+          <Stepper value={x.setSec} step={5} max={900} label="set time" show={(n) => clkOr(n, 'Off')} onChange={(n) => set({ setSec: n })} />
           {usual !== undefined && (
-            <span class="hint">Your sets usually take {usual} sec. <button type="button" class="lk" onClick={() => set({ setSec: usual })}>Use {usual} sec</button></span>
+            <span class="hint">Your sets usually take {clk(usual)}. <button type="button" class="lk" onClick={() => set({ setSec: usual })}>Use {clk(usual)}</button></span>
           )}
         </>
       )}
@@ -629,11 +792,11 @@ function EditPanel({ w, en, x, ctx, after }: { w: Workout; en: Entry; x: Exercis
           <span>When time runs out</span>
           <button type="button" onClick={() => set({ autoRest: !x.autoRest })}>{x.autoRest ? 'Start rest' : 'Wait for me'}</button>
           <span>Get ready</span>
-          <Stepper value={x.readySec} step={5} max={60} label="get-ready time" show={(n) => secText(n)} onChange={(n) => set({ readySec: n })} />
+          <Stepper value={x.readySec} step={5} max={60} label="get-ready time" show={(n) => clkOr(n)} onChange={(n) => set({ readySec: n })} />
         </>
       )}
       <span>Rest</span>
-      <Stepper value={x.restSec} step={15} max={900} label="rest" show={(n) => (n ? clk(n) : 'None')} onChange={(n) => set({ restSec: n })} />
+      <Stepper value={x.restSec} step={15} max={900} label="rest" show={(n) => clkOr(n)} onChange={(n) => set({ restSec: n })} />
       <span class="tot">Whole exercise</span>
       <b class="tot">about {minutes(exerciseSeconds(ctx, x, en.planned, w.run.draft))} min</b>
       {!en.group && after && !isFull(after) && (
@@ -658,10 +821,12 @@ function EditPanel({ w, en, x, ctx, after }: { w: Workout; en: Entry; x: Exercis
           </>
         )
       )}
+      <span>Part of warm-up</span>
+      <button type="button" aria-pressed={!!en.warmup} onClick={() => act((w) => setWarmup(w, en.id, !en.warmup))}>{en.warmup ? 'Yes' : 'No'}</button>
       <span>Move</span>
       <div class="tg">
-        <button type="button" aria-label="Move up" onClick={() => act((w) => nudge(w, en.id, -1))}>↑</button>
-        <button type="button" aria-label="Move down" onClick={() => act((w) => nudge(w, en.id, 1))}>↓</button>
+        <button type="button" onClick={() => act((w) => nudge(w, en.id, -1))}>Up</button>
+        <button type="button" onClick={() => act((w) => nudge(w, en.id, 1))}>Down</button>
       </div>
       <span>Swap for</span>
       <select aria-label="Swap for" value="" onChange={(ev) => {
@@ -675,8 +840,8 @@ function EditPanel({ w, en, x, ctx, after }: { w: Workout; en: Entry; x: Exercis
       </select>
       <span>Today</span>
       <div class="tg">
-        <button type="button" onClick={() => act((w, c, t) => setSkipped(w, c, en.id, true, t))}>Skip</button>
-        <button type="button" class="dg" onClick={() => act((w, c, t) => removeEntry(w, c, en.id, t))}>Remove</button>
+        <HoldButton hint="Hold" onHold={() => act((w, c, t) => setSkipped(w, c, en.id, true, t))}>Skip</HoldButton>
+        <HoldButton class="dg" hint="Hold" onHold={() => act((w, c, t) => removeEntry(w, c, en.id, t))}>Remove</HoldButton>
       </div>
       <span class="full" style="margin-top:6px">Tracks</span>
       <div class="tg full" style="justify-content:flex-start">

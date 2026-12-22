@@ -1,6 +1,7 @@
 // Running a workout. Every function here changes the workout it is given, in place, and never
 // looks at a clock of its own: `now` is passed in, so a phone that was locked catches up exactly.
-import type { Entry, Exercise, LastTime, Values, Workout } from './types';
+import { blocks, moveItems, nudgeItems, pairItems, setWarm } from './order';
+import type { Entry, Exercise, LastTime, Run, Values, Workout } from './types';
 
 /** Going from `e` to `next` stays inside one round of a superset: next comes later in the list than e. */
 export function isMidRound(w: Workout, e: Entry, next: Entry): boolean {
@@ -13,6 +14,8 @@ export const SWITCH_SEC = 5;
 export const STILL_SEC = 15;
 /** Time a set takes when nothing better is known. */
 export const DEFAULT_SET_SEC = 40;
+/** −15 leaves at least this much, so a tap never ends a rest. */
+export const MIN_LEFT_SEC = 5;
 
 export interface Ctx {
   ex: (id: string) => Exercise;
@@ -157,6 +160,19 @@ export function done(w: Workout, ctx: Ctx, now: number) {
   log(w, ctx, now, false);
 }
 
+/** What Undo needs to take back a logged set: which one, and how things stood before it. */
+export interface Undo { entry: string; at: number; run: Run }
+
+/** Undo: takes back the last logged set and returns to just before it. A set clock that was running carries on. */
+export function undoLog(w: Workout, ctx: Ctx, u: Undo, now: number) {
+  const e = entry(w, u.entry);
+  if (!e || e.sets.at(-1)?.at !== u.at) return;
+  e.sets.pop();
+  w.run = structuredClone(u.run);
+  // Its time ran out meanwhile: wait for me, rather than let the clock log it again at once.
+  if (w.run.phase === 'work' && (w.run.endsAt ?? 0) <= now && ctx.ex(e.exerciseId).autoRest) settle(w, 'set', now);
+}
+
 /** Start: the get-ready countdown, or the set clock when that is off. */
 export function start(w: Workout, ctx: Ctx, now: number) {
   const e = current(w);
@@ -236,11 +252,11 @@ export function go(w: Workout, ctx: Ctx, id: string, now: number) {
   settle(w, 'set', now);
 }
 
-/** −15 / +15 on a rest or get-ready clock, never into the past. */
+/** −15 / +15 on a rest or get-ready clock. It never ends the clock: only Skip does. */
 export function adjust(w: Workout, deltaSec: number, now: number) {
   const r = w.run;
   if ((r.phase !== 'rest' && r.phase !== 'ready') || r.endsAt === undefined) return;
-  r.endsAt = Math.max(now, r.endsAt + deltaSec * 1000);
+  r.endsAt = Math.max(Math.min(r.endsAt, now + MIN_LEFT_SEC * 1000), r.endsAt + deltaSec * 1000);
   r.len = Math.max((r.endsAt - r.since) / 1000, 1);
 }
 
@@ -344,63 +360,37 @@ export function addEntry(w: Workout, ctx: Ctx, e: Entry, last: LastTime | undefi
 }
 
 /** The list as blocks: a superset is one block. */
-export function blocksOf(w: Workout): Entry[][] {
-  const out: Entry[][] = [];
-  const seen = new Set<string>();
+export const blocksOf = (w: Workout): Entry[][] => blocks(w.entries);
+
+/** Changes the order. An exercise that moved in or out of the warm-up keeps its last time, unless it has one of its own there. */
+function reorder(w: Workout, fn: (list: Entry[]) => Entry[]) {
+  const was = new Map(w.entries.map((e) => [e.id, !!e.warmup]));
+  w.entries = fn(w.entries);
   for (const e of w.entries) {
-    if (!e.group) out.push([e]);
-    else if (!seen.has(e.group)) {
-      seen.add(e.group);
-      out.push(mates(w, e));
-    }
+    if (was.get(e.id) === !!e.warmup) continue;
+    const old = w.last[lastKey(e.exerciseId, !e.warmup)];
+    if (old) w.last[lastKey(e.exerciseId, e.warmup)] ??= old;
   }
-  return out;
+  for (const g of Object.keys(w.groupRest)) if (!w.entries.some((e) => e.group === g)) delete w.groupRest[g];
 }
 
-/** Puts the entries `ids` (one entry, or a whole superset) before or after the block holding `target`. One entry dragged out of its superset leaves it. */
-export function move(w: Workout, ids: string[], target: string, after: boolean) {
-  if (ids.includes(target) || !entry(w, target)) return;
-  const moving = w.entries.filter((e) => ids.includes(e.id));
-  if (!moving.length) return;
-  const wholeGroup = moving[0]!.group && mates(w, moving[0]!).every((m) => ids.includes(m.id));
-  if (!wholeGroup) for (const m of moving) delete m.group;
-  const rest = w.entries.filter((e) => !ids.includes(e.id));
-  const t = rest.find((e) => e.id === target)!;
-  const block = t.group ? rest.filter((e) => e.group === t.group) : [t];
-  const at = after ? rest.indexOf(block.at(-1)!) + 1 : rest.indexOf(block[0]!);
-  rest.splice(at, 0, ...moving);
-  w.entries = rest;
-  dissolveLoneGroups(w);
-}
+/** Puts the entries `ids` (one entry, or a whole superset) before or after the block holding `target`. */
+export const move = (w: Workout, ids: string[], target: string, after: boolean) => reorder(w, (l) => moveItems(l, ids, target, after));
 
-/** Moves one block up or down past the next block that still has sets to do (finished blocks are only a checkmark). */
-export function nudge(w: Workout, id: string, dir: -1 | 1) {
-  const blocks = blocksOf(w);
-  const i = blocks.findIndex((b) => b.some((x) => x.id === id));
-  if (i < 0) return;
-  let j = i + dir;
-  while (j >= 0 && j < blocks.length && blocks[j]!.every(isFull)) j += dir;
-  if (j < 0 || j >= blocks.length) j = i + dir;
-  if (j < 0 || j >= blocks.length) return;
-  move(w, blocks[i]!.map((x) => x.id), blocks[j]![0]!.id, dir > 0);
-}
+/** Moves one block up or down past the next block that still has sets to do, or across the edge of the warm-up. */
+export const nudge = (w: Workout, id: string, dir: -1 | 1) => reorder(w, (l) => nudgeItems(l, id, dir, isFull));
+
+/** Part of warm-up, or not; a superset as a whole. */
+export const setWarmup = (w: Workout, id: string, warm: boolean) => reorder(w, (l) => setWarm(l, id, warm));
 
 let groupSeq = 0;
 export const newGroupId = () => `g${Date.now().toString(36)}${(groupSeq++).toString(36)}`;
 
 /** Makes `a` a superset with `b` (joining b's superset if it has one); `a` goes after b's block. */
 export function pair(w: Workout, a: string, b: string) {
-  const x = entry(w, a), y = entry(w, b);
-  if (!x || !y || a === b) return;
-  delete x.group;
-  dissolveLoneGroups(w);
-  const g = y.group ?? newGroupId();
-  y.group = g;
-  x.group = g;
-  if (!(g in w.groupRest)) w.groupRest[g] = 0;
-  w.entries = w.entries.filter((e) => e !== x);
-  const members = w.entries.filter((e) => e.group === g);
-  w.entries.splice(w.entries.indexOf(members.at(-1)!) + 1, 0, x);
+  reorder(w, (l) => pairItems(l, a, b, newGroupId()));
+  const g = entry(w, b)?.group;
+  if (g) w.groupRest[g] ??= 0;
 }
 
 export function split(w: Workout, group: string) {

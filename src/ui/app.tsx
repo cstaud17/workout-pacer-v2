@@ -1,6 +1,7 @@
 import { useEffect } from 'preact/hooks';
 import { persist } from '../db';
 import { load, setState, useStore } from '../store';
+import { Ask } from './ask';
 import { trackViewport } from './device';
 import { Finish } from './finish';
 import { Home } from './home';
@@ -34,6 +35,7 @@ export function App() {
         : sc.name === 'exercise' ? <ExerciseEditor xid={sc.id} />
         : sc.name === 'settings' ? <Settings />
         : <Home />}
+      <Ask />
     </>
   );
 }

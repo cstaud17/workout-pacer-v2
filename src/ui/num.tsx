@@ -75,7 +75,8 @@ export function Num({ value, onChange, label, decimals, min = 0, max = 99999, sh
         focused.current = true;
         const el = e.currentTarget;
         el.select();
-        setTimeout(() => el.select(), 0);
+        // Selecting also focuses, so never after I've already left the field.
+        setTimeout(() => document.activeElement === el && el.select(), 0);
         keepInView(el);
       }}
       onInput={(e) => {

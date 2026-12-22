@@ -1,5 +1,6 @@
 // Everything around a workout: starting one from a template, what I did last time, my pace,
 // cutting to a time limit, the rotation, and saving mid-workout changes back to the template.
+import { tidyOrder } from './order';
 import type { Data, Entry, Exercise, LastTime, Settings, Template, TemplateItem, Values, Workout } from './types';
 import { exerciseSeconds, isFull, lastKey, prefill, type Ctx } from './workout';
 
@@ -47,6 +48,19 @@ export function lastTime(workouts: Workout[], exerciseId: string, warmup?: boole
   return { date: best.w.startedAt, sets: best.e.sets.map(values), ...(best.e.next && { next: { ...best.e.next } }) };
 }
 
+/** Last time in this role (warm-up or not); failing that, in the other one, when `other` allows it. */
+export const lastTimeFor = (workouts: Workout[], exerciseId: string, warmup: boolean | undefined, other: boolean): LastTime | undefined =>
+  lastTime(workouts, exerciseId, warmup) ?? (other ? lastTime(workouts, exerciseId, !warmup) : undefined);
+
+/** Warm-ups first and supersets together, in every template and the workout under way. */
+export function tidy(d: Data): Data {
+  return {
+    ...d,
+    templates: d.templates.map((t) => ({ ...t, items: tidyOrder(structuredClone(t.items)) })),
+    workouts: d.workouts.map((w) => (w.status === 'active' ? { ...w, entries: tidyOrder(structuredClone(w.entries)) } : w)),
+  };
+}
+
 /** My usual seconds for one set: the median of recent measured sets. Sets the clock logged by itself don't count. */
 export function pace(workouts: Workout[], exerciseId: string): number | undefined {
   const took: { at: number; sec: number }[] = [];
@@ -91,7 +105,9 @@ export function startWorkout(data: Pick<Data, 'exercises' | 'workouts'>, t: Temp
   for (const e of entries) if (e.group && entries.filter((x) => x.group === e.group).length < 2) delete e.group;
   const last: Record<string, LastTime> = {};
   for (const e of entries) {
-    const l = lastTime(data.workouts, e.exerciseId, e.warmup);
+    // An exercise that moved in or out of the warm-up still shows its last time, but a warm-up squat never shows the heavy sets.
+    const both = entries.some((x) => x.exerciseId === e.exerciseId && !!x.warmup !== !!e.warmup);
+    const l = lastTimeFor(data.workouts, e.exerciseId, e.warmup, !both);
     if (l) last[lastKey(e.exerciseId, e.warmup)] = l;
   }
   const groupRest: Record<string, number> = {};
@@ -134,6 +150,22 @@ export function finishWorkout(w: Workout, s: Settings, now: number): Settings {
   return out;
 }
 
+/**
+ * Deleting a finished workout: the settings that follow. When it was the last one to move the rotation on,
+ * the rotation steps back to it. A workout that no backup holds no longer counts towards the reminder.
+ */
+export function settingsAfterDelete(data: Pick<Data, 'workouts' | 'settings'>, id: string): Settings {
+  const s = data.settings;
+  const w = data.workouts.find((x) => x.id === id);
+  if (!w || w.status !== 'done') return s;
+  const out = { ...s };
+  const moved = (x: Workout) => x.status === 'done' && (x.fromRotation || x.fromV1) && !!x.templateId && s.rotation.includes(x.templateId);
+  const back = (s.rotationNext - 1 + s.rotation.length) % (s.rotation.length || 1);
+  if (moved(w) && s.rotation[back] === w.templateId && !data.workouts.some((x) => x.id !== id && moved(x) && x.startedAt > w.startedAt)) out.rotationNext = back;
+  if (!w.fromV1 && (w.endedAt ?? 0) > (s.lastBackupAt ?? 0)) out.sinceBackup = Math.max(0, s.sinceBackup - 1);
+  return out;
+}
+
 /** Whole minutes, at least 1. */
 export const minutes = (sec: number) => Math.max(1, Math.round(sec / 60));
 
@@ -141,7 +173,7 @@ export const minutes = (sec: number) => Math.max(1, Math.round(sec / 60));
 export function itemSeconds(data: Pick<Data, 'exercises' | 'workouts'>, i: TemplateItem): number {
   const ctx = exerciseCtx(data);
   const x = ctx.ex(i.exerciseId);
-  const l = lastTime(data.workouts, i.exerciseId, i.warmup);
+  const l = lastTimeFor(data.workouts, i.exerciseId, i.warmup, true);
   const draft: Values = { ...(l?.sets[0] ?? {}) };
   if (x.fields.includes('t') && draft.t === undefined) draft.t = 30;
   return exerciseSeconds(ctx, x, i.sets, draft);
@@ -188,7 +220,7 @@ export function templateFrom(t: Template, w: Workout, newId: () => string): Temp
   });
   const groupRest: Record<string, number> = {};
   for (const i of items) if (i.group) groupRest[i.group] = w.groupRest[i.group] ?? t.groupRest?.[i.group] ?? 0;
-  return { ...t, items, groupRest };
+  return { ...t, items: tidyOrder(items), groupRest };
 }
 
 /** Plain-words list of what changed, empty if nothing did. Items cut for time before starting don't count. */
@@ -202,6 +234,7 @@ export function templateChanges(t: Template, w: Workout, exName: (id: string) =>
     if (!i) continue;
     if (i.exerciseId !== e.exerciseId) out.push(`${exName(i.exerciseId)} swapped for ${e.name}`);
     const sets = Math.max(e.planned, e.sets.length);
+    if (!!i.warmup !== !!e.warmup) out.push(`${e.name}: ${e.warmup ? 'now' : 'no longer'} part of the warm-up`);
     if (!e.skipped && sets !== i.sets) out.push(`${e.name}: ${i.sets} to ${sets} sets`);
   }
   const before = kept.map((i) => i.id).join(), after = used.map((e) => e.itemId).filter((id) => kept.some((i) => i.id === id)).join();

@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
-import { cutToFit, finishWorkout, lastTime, pace, paceSuggestion, startWorkout, templateChanges, templateFrom, todaysTemplate } from './plan';
+import { cutToFit, finishWorkout, lastTime, pace, paceSuggestion, settingsAfterDelete, startWorkout, templateChanges, templateFrom, tidy, todaysTemplate } from './plan';
 import { begin, byEx, ids, sampleData, sec, T0 } from './testkit';
-import { done, nudge, pair, removeEntry, setPlanned, skip } from './workout';
+import { done, nudge, pair, removeEntry, setPlanned, setWarmup, skip } from './workout';
 import type { Workout } from './types';
 
 const finished = (w: Workout, at: number): Workout => ({ ...w, status: 'done', startedAt: at, endedAt: at + 3600e3 });
@@ -91,4 +91,52 @@ test('a workout started with some items cut puts them back in place when saving'
   expect(templateChanges(t, w, (id) => id)).toEqual([]);
   expect(templateFrom(t, w, ids).items.map((i) => i.id)).toEqual(t.items.map((i) => i.id));
   skip(w, begin(data).ctx, T0);
+});
+
+test('deleting the latest rotation workout steps the rotation back; last time falls back to the one before', () => {
+  const data = sampleData();
+  data.settings = { ...data.settings, rotation: ['ta', 'tb', 'tc'], rotationNext: 2, sinceBackup: 2, lastBackupAt: T0 };
+  const make = (id: string, templateId: string, at: number, weight: number, o: Partial<Workout> = {}) => {
+    const w = { ...finished(begin(data, T0).w, at), id, templateId, ...o };
+    w.entries[1]!.sets = [{ w: weight, r: 5, at }];
+    return w;
+  };
+  data.workouts = [make('a', 'ta', T0 + 1e8, 100, { fromRotation: undefined, fromV1: true }), make('b', 'tb', T0 + 2e8, 110)];
+  expect(settingsAfterDelete(data, 'b')).toMatchObject({ rotationNext: 1, sinceBackup: 1 });
+  expect(settingsAfterDelete(data, 'a')).toMatchObject({ rotationNext: 2, sinceBackup: 2 }); // not the latest
+  expect(lastTime(data.workouts.filter((w) => w.id !== 'b'), 'sq')!.sets[0]!.w).toBe(100);
+  // One picked by hand never moved the rotation, so deleting it doesn't either.
+  data.workouts.push(make('p', 'tb', T0 + 3e8, 120, { fromRotation: undefined }));
+  expect(settingsAfterDelete(data, 'p').rotationNext).toBe(2);
+  // I chose what's next myself since then: that stays.
+  expect(settingsAfterDelete({ ...data, settings: { ...data.settings, rotationNext: 0 } }, 'b').rotationNext).toBe(0);
+  // An imported one that was the latest steps back too.
+  expect(settingsAfterDelete({ workouts: [data.workouts[0]!], settings: { ...data.settings, rotationNext: 1 } }, 'a').rotationNext).toBe(0);
+  // Discarding one under way changes nothing.
+  const live = begin(data, T0 + 4e8).w;
+  expect(settingsAfterDelete({ ...data, workouts: [...data.workouts, live] }, live.id)).toEqual(data.settings);
+});
+
+test('changing the warm-up setting reaches the template, and last time follows', () => {
+  const data = sampleData();
+  const { w } = begin(data);
+  setWarmup(w, byEx(w, 'pl').id, true);
+  expect(templateChanges(data.templates[0]!, w, (id) => id)).toContain('Plank: now part of the warm-up');
+  const t = templateFrom(data.templates[0]!, w, ids);
+  expect(t.items.slice(0, 2).map((i) => [i.exerciseId, i.warmup])).toEqual([['bk', true], ['pl', true]]);
+  const old = begin(data).w;
+  byEx(old, 'pl').sets = [{ t: 45, at: T0 }];
+  byEx(old, 'sq').sets = [{ w: 185, r: 5, at: T0 }];
+  const ws = [finished(old, T0)];
+  t.items.unshift({ id: 'sqw', exerciseId: 'sq', sets: 1, warmup: true });
+  const next = startWorkout({ ...data, workouts: ws }, t, { now: T0 + 1e8, id: 'n', newId: ids });
+  expect(next.last['pl:warmup']!.sets).toEqual([{ t: 45 }]);
+  expect(next.last['sq:warmup']).toBeUndefined(); // a warm-up squat doesn't show the heavy sets
+});
+
+test('older templates get their warm-ups gathered at the top', () => {
+  const data = sampleData();
+  const t = data.templates[0]!;
+  t.items.push({ id: 'late', exerciseId: 'cc', sets: 1, warmup: true });
+  expect(tidy(data).templates[0]!.items.slice(0, 3).map((i) => i.id)).toEqual(['i0', 'late', 'i1']);
 });

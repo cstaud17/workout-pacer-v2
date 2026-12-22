@@ -1,9 +1,10 @@
 // After: a short summary, notes, energy and pain, then one tap to save to Obsidian.
-import { useState } from 'preact/hooks';
+import { useRef, useState } from 'preact/hooks';
 import { allDone, templateChanges } from '../core/plan';
 import type { Workout } from '../core/types';
 import { setNext } from '../core/workout';
-import { active, finish, getState, go, updateWorkout, useStore } from '../store';
+import { active, discardActive, finish, getState, go, updateWorkout, useStore } from '../store';
+import { ask } from './ask';
 import { backUp, copyNote, Page, sendToObsidian } from './common';
 import { plural, summary, time } from './format';
 
@@ -30,8 +31,10 @@ function Before({ w }: { w: Workout }) {
   const sets = done.reduce((a, e) => a + e.sets.length, 0);
   const mins = Math.max(1, Math.round((Date.now() - w.startedAt) / 60000));
   const edit = (patch: Partial<Workout>) => void updateWorkout({ ...w, ...patch });
+  const shownAt = useRef(Date.now());
   // All in the tap: iOS may refuse to open Obsidian from anything that waited.
   const end = (obsidian: boolean) => {
+    if (Date.now() - shownAt.current < 700) return; // a tap meant for the screen before
     finishedId = w.id;
     void finish(w, saveT);
     const fresh = getState().data.workouts.find((x) => x.id === w.id);
@@ -75,7 +78,7 @@ function Before({ w }: { w: Workout }) {
           <div class="pad">
             <p><b>Changed from {t!.name}</b></p>
             {changes.map((c) => <p key={c}>{c}</p>)}
-            <div class="tg" style="justify-content:flex-start;margin-top:6px">
+            <div class="tg" style="justify-content:flex-start">
               <button type="button" aria-pressed={saveT} onClick={() => setSaveT(true)}>Save to template</button>
               <button type="button" aria-pressed={!saveT} onClick={() => setSaveT(false)}>Keep template</button>
             </div>
@@ -102,6 +105,11 @@ function Before({ w }: { w: Workout }) {
       </div>
       <div class="tail">
         <button type="button" class="lk" onClick={() => end(false)}>Finish without Obsidian</button>
+        <button type="button" class="lk dg" onClick={() => ask({
+          title: 'Discard this workout?',
+          text: [sets ? `${plural(sets, 'logged set')} will be gone for good. Nothing is saved or sent to Obsidian.` : 'Nothing is saved or sent to Obsidian.'],
+          yes: 'Discard workout', no: 'Keep it', onYes: discardActive,
+        })}>Discard workout</button>
       </div>
     </Page>
   );
@@ -119,7 +127,7 @@ function After({ w }: { w: Workout }) {
       dock={<button type="button" class="done" onClick={() => go({ name: 'home' })}>Done<span>Home</span></button>}
     >
       {remind && (
-        <div class="unit gold">
+        <div class="unit card">
           <div class="pad">
             <p><b>Time for a backup.</b> {plural(s.data.settings.sinceBackup, 'workout')} since the last one. Your data lives only on this phone.</p>
             <button type="button" class="btn solid" onClick={() => void backUp().then((r) => setBacked(r))}>Back up now</button>

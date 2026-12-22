@@ -1,6 +1,7 @@
 // Things only a real iPhone can confirm: sound over music, keeping the screen on, the keypad's room.
 // Each one fails quietly here and shows its state, so a tap never waits on it.
 import { useEffect, useState } from 'preact/hooks';
+import { roomLeft } from '../core/insets';
 
 interface AudioSession { type: string }
 let context: AudioContext | undefined;
@@ -96,16 +97,36 @@ export function useWakeLock(active: boolean): WakeStatus {
   return status;
 }
 
-/** Sizes the page to what the keypad leaves visible. */
+/**
+ * Fits the page to the phone: above the keypad while it is open, and clear of the status bar and home bar.
+ * #app is pinned to the page's edges by CSS, so its height is never a guess.
+ */
 export function trackViewport() {
+  const root = document.documentElement;
+  const app = document.getElementById('app')!;
+  // Reads what the phone reports, wherever the page's own padding ends up.
+  const probe = document.createElement('div');
+  probe.style.cssText = 'position:fixed;visibility:hidden;pointer-events:none;width:0;padding-top:var(--env-top);padding-bottom:var(--env-bottom)';
+  document.body.append(probe);
   const vv = window.visualViewport;
-  if (!vv) return;
   const set = () => {
-    document.documentElement.style.setProperty('--vvh', `${Math.round(vv.height)}px`);
-    if (vv.offsetTop > 0) window.scrollTo(0, 0);
+    root.style.setProperty('--kb', '0px');
+    const page = app.getBoundingClientRect().height;
+    const keypad = vv && vv.scale < 1.05 ? page - vv.height : 0;
+    const open = keypad > 120;
+    if (open) root.style.setProperty('--kb', `${Math.round(keypad)}px`);
+    const c = getComputedStyle(probe);
+    const portrait = window.innerHeight >= window.innerWidth;
+    const room = roomLeft({ top: parseFloat(c.paddingTop) || 0, bottom: parseFloat(c.paddingBottom) || 0 }, portrait ? Math.max(screen.height, screen.width) : page, page, installed());
+    root.style.setProperty('--top', `${room.top}px`);
+    root.style.setProperty('--bottom', open ? '0px' : `${room.bottom}px`);
+    if (vv && vv.offsetTop > 0) window.scrollTo(0, 0);
   };
-  vv.addEventListener('resize', set);
-  vv.addEventListener('scroll', set);
+  vv?.addEventListener('resize', set);
+  vv?.addEventListener('scroll', set);
+  window.addEventListener('resize', set);
+  window.addEventListener('pageshow', set);
+  document.addEventListener('visibilitychange', set);
   set();
 }
 

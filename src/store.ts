@@ -1,6 +1,6 @@
 // The app's state: everything in memory, saved to IndexedDB after every change.
 import { useEffect, useState } from 'preact/hooks';
-import { exerciseCtx, finishWorkout, lastTime, startWorkout, templateFrom } from './core/plan';
+import { exerciseCtx, finishWorkout, lastTimeFor, settingsAfterDelete, startWorkout, templateFrom, tidy } from './core/plan';
 import { DEFAULT_SETTINGS, type Data, type Exercise, type Settings, type Template, type Workout } from './core/types';
 import { advance, exerciseChanged, type Ctx } from './core/workout';
 import { loadAll, replaceAll, save, type Change } from './db';
@@ -71,7 +71,7 @@ export const active = (): Workout | undefined => state.data.workouts.find((w) =>
 export const go = (screen: Screen) => setState({ screen });
 
 export async function load() {
-  const data = await loadAll();
+  const data = tidy(await loadAll());
   const w = data.workouts.find((x) => x.status === 'active');
   state = { ...state, data, ready: true, screen: w ? { name: 'workout' } : { name: 'home' } };
   emit();
@@ -145,13 +145,24 @@ export function deleteTemplate(tid: string) {
 }
 
 export function updateWorkout(w: Workout) {
-  return putWorkout(w);
+  // A late edit must not bring back a workout that was discarded or deleted.
+  if (state.data.workouts.some((x) => x.id === w.id)) void putWorkout(w);
 }
 
+/** Removes a workout for good: one under way (Discard), or a finished one (the rotation steps back if it was the latest). */
 export function deleteWorkout(wid: string) {
-  state = { ...state, data: { ...state.data, workouts: state.data.workouts.filter((w) => w.id !== wid) } };
+  const settings = settingsAfterDelete(state.data, wid);
+  state = { ...state, data: { ...state.data, settings, workouts: state.data.workouts.filter((w) => w.id !== wid) } };
   emit();
-  return persist({ deleteWorkouts: [wid] });
+  return persist({ deleteWorkouts: [wid], settings });
+}
+
+/** Discard: as if the workout never started. */
+export function discardActive() {
+  const w = active();
+  if (!w) return;
+  state = { ...state, screen: { name: 'home' } };
+  void deleteWorkout(w.id);
 }
 
 export function startFrom(t: Template, o: { fromRotation?: boolean; cut?: string[] } = {}) {
@@ -162,7 +173,7 @@ export function startFrom(t: Template, o: { fromRotation?: boolean; cut?: string
 }
 
 /** Last time for an exercise being added mid-workout. */
-export const lastFor = (exerciseId: string, warmup?: boolean) => lastTime(state.data.workouts, exerciseId, warmup);
+export const lastFor = (exerciseId: string, warmup?: boolean) => lastTimeFor(state.data.workouts, exerciseId, warmup, true);
 
 /** Finishing: optionally saves the template changes. */
 export function finish(w: Workout, saveTemplate: boolean) {
@@ -179,13 +190,15 @@ export function finish(w: Workout, saveTemplate: boolean) {
   return putWorkout(done, extra, change);
 }
 
-export async function restore(d: Data) {
+export async function restore(backup: Data) {
+  const d = tidy(backup);
   await replaceAll(d);
   state = { ...state, data: d, screen: d.workouts.some((w) => w.status === 'active') ? { name: 'workout' } : { name: 'home' } };
   emit();
 }
 
-export async function merge(d: Data) {
+export async function merge(brought: Data) {
+  const d = tidy(brought);
   await chain;
   await save({ exercises: d.exercises, templates: d.templates, workouts: d.workouts, settings: d.settings });
   state = { ...state, data: d };

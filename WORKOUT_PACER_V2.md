@@ -3,6 +3,8 @@
 Build a new app for my iPhone that runs my gym workouts. It's a web app I add to my home screen. This replaces an app I already have (V1). V1 works, but it's slow and confusing to use. Start from zero on design, navigation and screens.
 
 > **Updated 2026-12-18, after the mockup review.** The chosen design is `mockups/workout-blocks-mockup.html` (the "blocks" mockup). Order of priority: my message of 2026-12-18, then that mockup, then this file. This file has been rewritten to match both.
+>
+> **Changed 2026-12-22, after testing at the gym.** `workout-list-mockup.html` is now the design: one checklist on cream, not blocks, and rest no longer turns the screen green. Where this file says otherwise (the look, grips, single-tap Done, Start beside Done, gold for "go"), the "Gym fixes" section of `DECISIONS.md` wins.
 
 ## Goal
 

@@ -1,18 +1,18 @@
-import type { ComponentChildren } from 'preact';
+import type { ComponentChildren, Ref } from 'preact';
 import { backupName, makeBackup } from '../core/backup';
 import { obsidianUrl, workoutToNote } from '../core/note';
 import type { Workout } from '../core/types';
 import { getState, go, setSettings, updateWorkout, type Screen } from '../store';
 
 /** A screen other than the workout: a quiet line with Back, a title, blocks that scroll, and an optional dock. */
-export function Page({ title, back, right, dock, children }: { title: string; back?: Screen; right?: ComponentChildren; dock?: ComponentChildren; children: ComponentChildren }) {
+export function Page({ title, back, right, dock, children, listRef }: { listRef?: Ref<HTMLDivElement>; title: string; back?: Screen; right?: ComponentChildren; dock?: ComponentChildren; children: ComponentChildren }) {
   return (
     <>
       <header>
-        {back ? <button type="button" class="lk" style="color:var(--soft);min-height:40px" onClick={() => go(back)}>‹ Back</button> : <span />}
+        {back ? <button type="button" class="lk" onClick={() => go(back)}>‹ Back</button> : <span />}
         {right ?? <span />}
       </header>
-      <div class="page">
+      <div class="page" ref={listRef}>
         <h1>{title}</h1>
         {children}
       </div>

@@ -2,7 +2,7 @@ import { expect, test } from 'vitest';
 import { begin, byEx, ids, sec, T0 } from './testkit';
 import {
   addEntry, adjust, advance, blocksOf, current, done, entrySecondsLeft, go, move, nudge, pair, removeEntry, restNow, setGroupRest,
-  setNext, setPlanned, setSkipped, sideAt, skip, split, start, stillGoing, swap, SWITCH_SEC, workLen, fixSet,
+  setNext, setPlanned, setSkipped, sideAt, skip, split, start, stillGoing, swap, SWITCH_SEC, workLen, fixSet, setWarmup, undoLog,
 } from './workout';
 
 test('a whole workout runs to the end, resting after each set', () => {
@@ -60,7 +60,7 @@ test('rest can be shortened, lengthened and skipped, never into the past', () =>
   adjust(w, 15, T0 + sec(20));
   expect(w.run.endsAt).toBe(T0 + sec(145));
   adjust(w, -600, T0 + sec(20));
-  expect(w.run.endsAt).toBe(T0 + sec(20));
+  expect(w.run.endsAt).toBe(T0 + sec(25)); // −15 never ends the rest
   skip(w, ctx, T0 + sec(21));
   expect(w.run.phase).toBe('set');
 });
@@ -235,10 +235,10 @@ test('a superset can be made and split even with sets done, and blocks move', ()
   nudge(w, hc.id, 1);
   expect(w.entries[2]).toBe(hc);
   // Moving past a finished exercise skips over it.
-  const bk = w.entries[0]!;
-  bk.sets = [{ t: 300, at: T0 }];
-  nudge(w, byEx(w, 'sq').id, -1);
-  expect(w.entries[0]!.exerciseId).toBe('sq');
+  hc.sets = [{ w: 1, r: 1, at: T0 }, { w: 1, r: 1, at: T0 }];
+  const row = byEx(w, 'row');
+  nudge(w, row.id, -1);
+  expect(w.entries.slice(1, 4).map((e) => e.exerciseId)).toEqual(['row', 'sq', 'hc']);
   // Dragging one exercise out of a superset takes it out of the superset.
   const ip = byEx(w, 'ip');
   move(w, [ip.id], sq.id, false);
@@ -313,4 +313,61 @@ test('time left counts sets and rests, half a rest for supersets', () => {
   const ip = byEx(w, 'ip');
   expect(entrySecondsLeft(w, ctx, ip)).toBe(3 * (40 + 45));
   expect(entrySecondsLeft(w, ctx, byEx(w, 'sq'))).toBe(3 * (40 + 120));
+});
+
+test('Undo takes back the last set and puts everything back as it was', () => {
+  const { w, ctx } = begin();
+  go(w, ctx, byEx(w, 'sq').id, T0);
+  w.run.draft = { w: 190, r: 5 };
+  const run = structuredClone(w.run);
+  done(w, ctx, T0 + sec(30));
+  const u = { entry: byEx(w, 'sq').id, at: T0 + sec(30), run };
+  undoLog(w, ctx, u, T0 + sec(33));
+  expect(byEx(w, 'sq').sets).toEqual([]);
+  expect(w.run).toEqual(run);
+  undoLog(w, ctx, u, T0 + sec(34)); // a second tap does nothing
+  expect(w.run).toEqual(run);
+});
+
+test('Undo during a timed set lets its clock carry on, but never logs it again by itself', () => {
+  const { w, ctx } = begin();
+  const cr = byEx(w, 'cr');
+  go(w, ctx, cr.id, T0);
+  start(w, ctx, T0);
+  const run = structuredClone(w.run);
+  done(w, ctx, T0 + sec(28));
+  const other = structuredClone(w);
+  const u = { entry: cr.id, at: T0 + sec(28), run };
+  undoLog(w, ctx, u, T0 + sec(29));
+  expect(w.run).toMatchObject({ phase: 'work', endsAt: T0 + sec(30) });
+  undoLog(other, ctx, u, T0 + sec(32));
+  advance(other, ctx, T0 + sec(32));
+  expect(other.run.phase).toBe('set');
+  expect(byEx(other, 'cr').sets).toEqual([]);
+});
+
+test('the warm-up stays together at the top, and moving across its edge changes the setting', () => {
+  const { w } = begin();
+  const names = () => w.entries.map((e) => e.exerciseId + (e.warmup ? '*' : '')).join(' ');
+  const id = (x: string) => byEx(w, x).id;
+  w.last['row'] = { date: 0, sets: [{ w: 55, r: 10 }] };
+  setWarmup(w, id('row'), true);
+  expect(names()).toBe('bk* row* sq pl sc ip fp cr hc');
+  expect(w.last['row:warmup']).toEqual(w.last['row']); // last time comes along
+  move(w, [id('pl')], id('bk'), false); // dragged in
+  expect(names()).toBe('pl* bk* row* sq sc ip fp cr hc');
+  move(w, [id('bk')], id('sq'), false); // dropped just past the edge: out
+  expect(names()).toBe('pl* row* bk sq sc ip fp cr hc');
+  nudge(w, id('bk'), -1); // Up at the edge steps in
+  expect(names()).toBe('pl* row* bk* sq sc ip fp cr hc');
+  nudge(w, id('bk'), 1);
+  expect(names()).toBe('pl* row* bk sq sc ip fp cr hc');
+  setWarmup(w, id('ip'), true); // a superset goes as a whole
+  expect(names()).toBe('pl* row* ip* fp* bk sq sc cr hc');
+  pair(w, id('sq'), id('row'));
+  expect(names()).toBe('pl* row* sq* ip* fp* bk sc cr hc');
+  // A finished warm-up is folded away: Up stops below it.
+  for (const e of w.entries) if (e.warmup) e.skipped = true;
+  nudge(w, id('bk'), -1);
+  expect(names()).toBe('pl* row* sq* ip* fp* bk sc cr hc');
 });

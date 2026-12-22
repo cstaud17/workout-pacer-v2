@@ -1,6 +1,6 @@
 # Plan
 
-Keep this current so a new session can continue from it. Spec: `WORKOUT_PACER_V2.md`. Design: `mockups/workout-blocks-mockup.html`.
+Keep this current so a new session can continue from it. Spec: `WORKOUT_PACER_V2.md`. Design: `workout-list-mockup.html`.
 
 ## Steps
 
@@ -15,6 +15,7 @@ Keep this current so a new session can continue from it. Spec: `WORKOUT_PACER_V2
 9. [x] End-to-end checks in WebKit at iPhone size; tap budgets; two screenshot review rounds
 10. [x] Personal Terminal `note.ts` and tests; vault CLAUDE.md "Workout notes"
 11. [x] Final review against the spec; hand-over message
+12. [x] Gym fixes of 2026-12-22: checklist redesign, timer bar, press and hold, undo, hold to drag, discard, delete, warm-up setting, units, safe areas
 
 ## Notes for the next session
 
@@ -24,9 +25,9 @@ Keep this current so a new session can continue from it. Spec: `WORKOUT_PACER_V2
 ## Checks
 
 - `npm test`: core tests (the real V1 backup test runs only where `private/` exists).
-- `npm run e2e`: builds, then runs a whole workout in WebKit at iPhone size; screenshots in `e2e/out/`.
+- `npm run e2e`: builds, then runs three suites side by side; screenshots in `e2e/out/`. `run.mjs`: a whole workout in WebKit. `gym.mjs`: the gym fixes, with home-bar insets (`node e2e/gym.mjs buttons` runs one part). `touch.mjs`: real swipes and holds, in Edge (skipped where it isn't installed).
 - `node e2e/compare.mjs` after it: reads the exported note with Personal Terminal's parser and compares every value.
 
 ## Not verifiable here (needs the iPhone)
 
-Keeping the screen on, the beep over music, the home-screen install, opening Obsidian, the keypad's room, dragging with a thumb.
+Keeping the screen on, the beep over music, the home-screen install, opening Obsidian, the keypad's room, dragging with a thumb, the status bar without its blur, and the space under the bottom button.

@@ -1,5 +1,59 @@
 # Decisions
 
+## Gym fixes, 2026-12-22
+
+These win over anything older below, and over the spec.
+
+**Look and timers**
+
+- **Gold is only the last 10 seconds of rest, everywhere.** The mockup also uses it for Still going, the drag marker and "go"; those are now cream or green. Get ready doesn't turn gold.
+- **Rest no longer turns the screen green** (as in the mockup). When a rest ends, the screen flashes pale green four times and beeps, also when the next set starts by itself.
+- **"Rest over" counts up in the same green bar** until the set starts.
+- **On a two-sided set the bar drains once per side**, so it always matches the time shown.
+- **The bar is one animation the phone runs by itself**, set from when the timer ends. The page only changes once a second, exactly when the number does. If the two ever differ by more than a quarter second (screen locked, app away), the bar is set again from the real time.
+- **Small "Warm-up" and "Exercises" labels** split the list while the warm-up is open, so it's clear where a drag lands. They go once the warm-up folds.
+
+**Top and bottom of the screen**
+
+- **The padding is measured, not assumed.** From the home screen, iOS can shorten the page and still report the full status bar and home bar (WebKit bugs 301108 and 313800), which counts them twice. The app compares its height with the screen's and pads only what is left. The button ends up level with the top of the home bar's area (34 px), or 12 px up on a phone without one.
+- **The header is solid to the very top**, with 12 px extra above its text in case iOS still softens the edge.
+
+**Press and hold**
+
+- **Half a second for Done, Start, Skip (rest and get ready), the last Finish, and Skip / Remove under Edit.** A short tap says "Hold to log". Sliding off cancels.
+- **One tap still does:** Start on the home screen (it can be discarded), −15 / +15, Save set, Undo, Still going, Rest now, and Finish on the finish screen. That last one has to be a tap, because iOS may refuse to open Obsidian from a hold.
+- **−15 stops at 5 seconds**, so a tap can never end a rest.
+- **Tapping another exercise while a set clock or get ready runs asks for a second tap**, since it stops the clock.
+- **A logged set shows for 0.9 seconds** on the button and its row before the list moves on. Rest starts counting at once, so no rest is lost.
+- **Undo stays 6 seconds** and puts everything back, including a set clock that was running. If that clock has run out meanwhile, the set waits for me instead of logging itself again. Sets the clock logged have Still going instead.
+
+**Dragging**
+
+- **The lifted row rides above the finger** and says what a drop would do ("Superset with Plank", "Joins the warm-up").
+- **Templates drag the same way**, so there is one way to reorder.
+
+**Warm-up**
+
+- **A superset is warm-up or not as a whole.** An exercise paired with a warm-up joins the warm-up, and the other way round.
+- **Dropping at the edge of the group** goes by the row it lands against: under the last warm-up joins, above the first exercise doesn't.
+- **Up / Down at the edge of the group changes the setting** instead of the position.
+- **Last time follows an exercise in and out of the warm-up**, unless today has it in both (a warm-up squat never shows the heavy sets).
+- **Older templates get their warm-ups gathered at the top** when the app opens.
+- **Like any template change, a changed warm-up setting asks once at the end** whether to save it to the template.
+
+**Discard and delete**
+
+- **Discard sits at the end of the list** by Home and Finish early, and on the finish and home screens.
+- **Changes to an exercise itself** (rest, cues, sides) made during a discarded workout stay, as they always save at once.
+- **Deleting steps the rotation back only when that workout was the last to move it**, and not if I've since picked what's next myself. It also comes off the backup reminder's count if no backup has it.
+- **Delete is inside the workout under Recent** (tap it), which also shows what I did. Recent still lists the last six.
+- **Workouts from V1 never offer to send.** They say "In Obsidian". Importing the V1 backup again would bring deleted ones back.
+
+**Units**
+
+- **Last time ends with what was tracked:** `185 × 5, 5, 4 reps`, `6 reps`, `50 × 40 yd`. Times are seconds under a minute (`45 sec`) and `1:00` from there. A number before × is always pounds, so it has no "lb".
+- **Old sets show what they tracked then**, even if the exercise tracks something else now.
+
 Choices made where the spec, the blocks mockup and the 2026-12-18 message left room. Each one serves "save me time in the gym".
 
 ## Workout screen and timers
@@ -9,18 +63,18 @@ Choices made where the spec, the blocks mockup and the 2026-12-18 message left r
 - **Still going gives 15 more seconds.** For a held exercise, its logged time is what the clock had plus the seconds since, plus however long I keep going.
 - **The 10-second get-ready runs only before the first timed set of an exercise.** Later sets start by themselves when rest ends. After switching to an exercise mid-way, its next timed set also starts from Start (it has no rest leading into it).
 - **The switch between sides of a timed two-sided set is 5 seconds.**
-- **Done always logs, even while a clock runs.** Start sits beside Done on timed exercises (as in the mockup), so a set can be logged without its clock.
-- **A Done tap within 0.7 seconds of the screen changing is ignored**, as a guard against double taps and taps meant for what was there before.
+- **Done logs a set even while its clock runs.** Before the clock starts there is only Start.
+- **A tap within 0.7 seconds of the buttons changing is ignored**, as a guard against taps meant for what was there before.
 - **Mid-superset rest on the spot uses the rest of the exercise just done.**
 - **Pace:** the time a set took runs from when it could begin (rest over, Start, or switching to it) to Done. The median of the last 12 measured sets (5 s to 10 min) is my pace. It's suggested in Edit only for exercises with a set time, when it differs by 5 s or more, rounded to 5 s. Time estimates use it for untimed exercises; otherwise 40 s a set.
-- **Minutes on upcoming blocks** count sets plus rests; a superset counts half its rest per set, since it rests once a round.
+- **Minutes on upcoming exercises** count sets plus rests; a superset counts half its rest per set, since it rests once a round.
 
 - **A superset alternates in list order**, also when made halfway (no catching up one exercise first). It rests once the round wraps back to the top. Pair under Edit keeps the current exercise first. Dropping one block on another puts the dragged one second.
 - **While a number is being typed**, the dock steps aside (the keypad covers that space anyway), and a set the clock would log waits until the keypad closes. Rest still ends on time; the number stays as typed.
 - **Numbers are typed in plain units:** seconds for time, set time and rest (Edit shows 1:30 when not typing), yards, pounds with one decimal.
 - **Timed exercises that track time (plank) show only Start**, as in the mockup: the clock logs the time held. Done during the set logs what was held so far.
 - **The next-time strip lasts for the rest after an exercise's last set.** The finish screen offers the same arrows for every exercise, so nothing is lost by skipping it.
-- **Move up / Move down under Edit skips finished exercises**, since those are only a checkmark.
+- **Up / Down under Edit skips finished exercises**, since those are only a checkmark.
 - **Sides that differed** are entered with "Sides differed" under the current set, which adds a Right row (weight shared).
 - **Two-sided timed sets beep at the switch and when side 2 starts**, as well as at the end.
 - **If the phone won't keep the screen on**, the quiet line says "Screen may lock" and, tapped, how to set Auto-Lock. No hidden-video trick.
@@ -35,7 +89,7 @@ Choices made where the spec, the blocks mockup and the 2026-12-18 message left r
 
 - **The Target column says how many sets** (`3 sets`, `2 sets per side`), because V2 has no rep targets.
 - **The Notes cell puts `next:` first** (`next: up; slower on the way down`), as in the message. The parser reads either order, so old notes still read.
-- **A workout counts as sent once Save to Obsidian is tapped.** The app can't see whether Obsidian saved it, so every finished workout keeps a Send again button on the home screen's list of recent workouts.
+- **A workout counts as sent once Save to Obsidian is tapped.** The app can't see whether Obsidian saved it, so tapping a finished workout under Recent offers Send again (not for ones from V1).
 
 - **Saving changes to the template is off unless chosen** on the finish screen ("Save to template" / "Keep template"), so the one-tap save to Obsidian never changes a template by surprise.
 
